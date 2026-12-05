@@ -435,6 +435,141 @@ byId('exit').addEventListener('click', () => {
   signin.elements.namedItem('name').focus();
 });
 
+
+const cloud = byId('cloud-panel');
+let database;
+let cloudUser;
+let quotes = [];
+let quoteId = null;
+
+async function cloudAction(action) {
+  const controls = [...cloud.querySelectorAll('button, input, select')];
+  const disabled = controls.map(control => control.disabled);
+  controls.forEach(control => control.disabled = true);
+  byId('exit').disabled = true;
+  byId('cloud-status').textContent = 'Łączenie…';
+  try {
+    byId('cloud-status').textContent = await action();
+  } catch (error) {
+    const message = error.code === 'PGRST205'
+      ? 'Brakuje tabel kalkulatora w Supabase. Uruchom migrację SQL.'
+      : 'Operacja w Supabase nie powiodła się. Sprawdź konto, uprawnienia lub połączenie.';
+    byId('cloud-status').textContent = message;
+  } finally {
+    controls.forEach((control, index) => control.disabled = disabled[index]);
+    byId('save-cloud-prices').disabled = cloudUser?.app_metadata?.calculator_price_admin !== true;
+    byId('exit').disabled = false;
+  }
+}
+
+async function refreshCloud() {
+  const [saved, priceList] = await Promise.all([
+    database.from('furniture_quotes').select('id, name, owner_id, created_at').order('created_at', {ascending: false}),
+    database.from('furniture_price_list').select('rates').eq('id', true).single(),
+  ]);
+  if (saved.error) throw saved.error;
+  if (priceList.error) throw priceList.error;
+  quotes = saved.data;
+  const select = byId('saved-quotes');
+  select.replaceChildren(new Option('Wybierz zapisaną wycenę', ''));
+  for (const quote of quotes) select.add(new Option(quote.name, quote.id));
+  select.value = quoteId ?? '';
+  rates = {...defaultRates, ...priceList.data.rates};
+  render();
+  if (!byId('price-view').hidden) setPricingView(true);
+}
+
+byId('cloud-login').addEventListener('submit', event => {
+  event.preventDefault();
+  const fields = new FormData(event.currentTarget);
+  cloudAction(async () => {
+    if (!database) {
+      const {createClient} = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm');
+      database = createClient('https://shaiyrzgvcfbzevqnexe.supabase.co',
+        'sb_publishable_YOtPqpcHSbVRRagG5OwSzQ_mXo4mX7f', {auth: {persistSession: false}});
+    }
+    const {data, error} = await database.auth.signInWithPassword({
+      email: fields.get('email'), password: fields.get('password'),
+    });
+    byId('cloud-login').elements.namedItem('password').value = '';
+    if (error) throw error;
+    cloudUser = data.user;
+    await refreshCloud();
+    byId('cloud-login').hidden = true;
+    byId('cloud-actions').hidden = false;
+    return 'Połączono. Wczytano wspólny cennik.';
+  });
+});
+
+byId('load-cloud-quote').addEventListener('click', () => cloudAction(async () => {
+  const id = byId('saved-quotes').value;
+  if (!id) return 'Wybierz wycenę z listy.';
+  const {data, error} = await database.from('furniture_quotes')
+    .select('name, cabinets').eq('id', id).single();
+  if (error) throw error;
+  if (cabinets.length && !confirm('Wczytanie wyceny zastąpi aktualny szkic w tej przeglądarce. Kontynuować?')) {
+    return 'Anulowano wczytywanie.';
+  }
+  if (!save(data.cabinets)) return 'Nie udało się zapisać lokalnego szkicu.';
+  resetEditor();
+  quoteId = id;
+  byId('cloud-quote-name').value = data.name;
+  return 'Wczytano wycenę.';
+}));
+
+byId('save-cloud-quote').addEventListener('click', () => cloudAction(async () => {
+  const name = byId('cloud-quote-name').value.trim();
+  if (!name || !cabinets.length) return 'Wpisz nazwę i dodaj przynajmniej jedną szafkę.';
+  const {data, error} = await database.from('furniture_quotes')
+    .insert({name, cabinets}).select('id, name, owner_id, created_at').single();
+  if (error) throw error;
+  quotes.unshift(data);
+  byId('saved-quotes').add(new Option(data.name, data.id), 1);
+  quoteId = data.id;
+  byId('saved-quotes').value = quoteId;
+  return 'Zapisano nową wycenę w bazie.';
+}));
+
+byId('update-cloud-quote').addEventListener('click', () => cloudAction(async () => {
+  const quote = quotes.find(item => item.id === quoteId);
+  if (!quote || quote.owner_id !== cloudUser?.id) return 'Wczytaj własną wycenę, aby ją zaktualizować.';
+  const name = byId('cloud-quote-name').value.trim();
+  if (!name || !cabinets.length) return 'Wpisz nazwę i dodaj przynajmniej jedną szafkę.';
+  const {error} = await database.from('furniture_quotes')
+    .update({name, cabinets}).eq('id', quote.id).select('id').single();
+  if (error) throw error;
+  quote.name = name;
+  [...byId('saved-quotes').options].find(option => option.value === quote.id).text = name;
+  return 'Zaktualizowano wycenę w bazie.';
+}));
+
+byId('save-cloud-prices').addEventListener('click', () => cloudAction(async () => {
+  if (!priceForm.reportValidity()) return 'Sprawdź stawki w formularzu cennika.';
+  const next = Object.fromEntries(pricingEntries.map(({key}) => {
+    const input = priceForm.elements.namedItem(key);
+    return [key, input.value === '' ? null : input.valueAsNumber];
+  }));
+  const {error} = await database.from('furniture_price_list').update({rates: next})
+    .eq('id', true).select('id').single();
+  if (error) throw error;
+  rates = {...defaultRates, ...next};
+  render();
+  return 'Zapisano wspólny cennik w bazie.';
+}));
+
+byId('exit').addEventListener('click', () => {
+  if (cloudUser) void database.auth.signOut({scope: 'local'});
+  cloudUser = null;
+  quoteId = null;
+  quotes = [];
+  byId('cloud-login').reset();
+  byId('cloud-login').hidden = false;
+  byId('cloud-actions').hidden = true;
+  byId('cloud-status').textContent = '';
+  byId('cloud-quote-name').value = '';
+  byId('save-cloud-prices').disabled = true;
+});
+
 });</script>
 </head>
 <body>
@@ -448,6 +583,25 @@ byId('exit').addEventListener('click', () => {
 <section id="calculator" hidden>
 <h1 id="workspace-title" tabindex="-1">Wycena kuchni</h1>
 <p id="owner"></p>
+<section id="cloud-panel" class="card">
+<h2>Wyceny w chmurze</h2>
+<form id="cloud-login">
+<label>E-mail <input type="email" name="email" autocomplete="username" required></label>
+<label>Hasło <input type="password" name="password" autocomplete="current-password" required></label>
+<button>Zaloguj do bazy</button>
+</form>
+<div id="cloud-actions" hidden>
+<label>Zapisane wyceny <select id="saved-quotes"></select></label>
+<button type="button" id="load-cloud-quote">Wczytaj</button>
+<label>Nazwa wyceny <input id="cloud-quote-name" maxlength="120"></label>
+<div class="actions">
+<button type="button" id="save-cloud-quote">Zapisz jako nową</button>
+<button type="button" id="update-cloud-quote">Aktualizuj wczytaną</button>
+</div>
+</div>
+<p id="cloud-status" role="status"></p>
+</section>
+
 <nav class="tabs actions" aria-label="Moduł kuchni">
 <button id="show-quote" type="button" class="secondary" aria-pressed="true" aria-controls="quote-view">Wycena</button>
 <button id="show-prices" type="button" class="secondary" aria-pressed="false" aria-controls="price-view">Ustawienia cennika</button>
@@ -470,7 +624,7 @@ byId('exit').addEventListener('click', () => {
 <input id="rate-margin" name="margin" type="number" step="0.01" min="0" max="99.99" value="0" required aria-describedby="margin-help">
 </label>
 <small id="margin-help">Udział zysku w cenie sprzedaży netto. Przykład: przy koszcie 800 zł i marży 20% cena wynosi 1 000 zł netto.</small>
-<div class="actions"><button type="submit">Zapisz cennik</button></div>
+<div class="actions"><button type="submit">Zapisz cennik lokalnie</button><button type="button" id="save-cloud-prices" disabled>Zapisz wspólny cennik</button></div>
 </form>
 <p id="price-status" class="status" role="status"></p>
 </section>
