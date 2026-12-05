@@ -1,139 +1,519 @@
 <!doctype html>
 <html lang="pl">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
-  <title>Kalkulator</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; min-height: 100svh; display: grid; place-items: center;
-      padding: 20px; background: #101523; color: #f3f6ff;
-      font: 1rem system-ui, sans-serif;
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kalkulator mebli Re-Design</title>
+<style>
+:root{color-scheme:light;--ink:#172721;--muted:#52635b;--green:#204d3c;--paper:#f3f5f2;--line:#d7dfd9;font-family:system-ui,sans-serif}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--paper);color:var(--ink);line-height:1.55}
+button,input,select{font:inherit}
+header{background:#152c24;color:white}
+.bar{margin:auto;max-width:1180px;padding:17px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{font-weight:750;letter-spacing:.13em}
+main{max-width:1180px;margin:auto;padding:44px 24px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(2rem,4vw,3.8rem);line-height:1.07;letter-spacing:-.05em}
+h2{font-size:1.3rem;letter-spacing:-.025em}
+p{color:var(--muted);margin-top:10px}
+.welcome{max-width:870px;margin:6vh auto;display:grid;grid-template-columns:1.2fr 1fr;border:1px solid var(--line);border-radius:24px;overflow:hidden;background:white}
+.intro{background:radial-gradient(ellipse at bottom left,#365e4c,#152c24 72%);color:white;padding:48px 38px;display:grid;align-content:center;min-height:360px}
+.intro p{color:#dce8df;margin-top:18px}
+.signin{padding:42px 32px;align-self:center}
+form{display:grid;gap:16px;margin-top:20px}
+label{display:grid;gap:6px;min-width:0;font-size:.9rem;font-weight:650}
+input,select{width:100%;border:1px solid #aebcb3;border-radius:8px;padding:10px 12px;color:var(--ink);background:white}
+select{appearance:none;padding-right:30px;background:linear-gradient(45deg,transparent 50%,var(--ink) 50%) right 16px center/5px 5px no-repeat,linear-gradient(135deg,var(--ink) 50%,transparent 50%) right 11px center/5px 5px no-repeat,white}
+button{border:1px solid transparent;border-radius:8px;padding:10px 15px;cursor:pointer;background:var(--green);color:white;font-weight:650}
+button:hover{filter:brightness(.88)}
+button.secondary{color:var(--green);background:white;border-color:#aebcb3}
+:focus-visible{outline:3px solid #588872;outline-offset:3px}
+.workspace{display:grid;grid-template-columns:minmax(290px, .75fr) minmax(0, 1.25fr);gap:22px;margin-top:28px;align-items:start}
+.card{background:white;border:1px solid var(--line);border-radius:18px;padding:24px}
+.fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+.summary{display:flex;justify-content:space-between;gap:8px;align-items:center;background:#e6efe8;padding:15px 16px;border-radius:10px;margin-top:20px}
+.summary output{font-size:1.4rem;font-weight:750}
+ul{list-style:none;padding:0;margin:0}
+li{padding:15px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+li p{font-size:.875rem;margin:3px 0 0}
+li button{font-size:.875rem;padding:5px 9px}
+.parts{width:100%;margin-top:5px;border-top:1px solid var(--line);padding-top:8px;overflow-x:auto}
+.parts summary{cursor:pointer;color:var(--green);font-weight:650}
+.parts table{width:100%;border-collapse:collapse;font-size:.875rem;margin-top:12px}
+.parts th,.parts td{text-align:left;padding:7px 5px;border-top:1px solid var(--line)}
+.parts th:last-child,.parts td:last-child{text-align:right}
+.tabs,.price-card{margin-top:20px}.tabs [aria-pressed="true"]{background:var(--green);color:white}.price-card{max-width:620px}.price-card table{width:100%;border-collapse:collapse}.price-card th,.price-card td{text-align:left;padding:8px}.price-card tbody tr{border-top:1px solid var(--line)}
+.accessory-fields{min-width:0;margin:0;padding:10px;border:1px solid var(--line);border-radius:8px}.accessory-fields legend{font-weight:650}.accessory-fields .fields{margin-top:8px}
+.margin-summary dl{margin:12px 0 0}.margin-summary dl div{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}.margin-summary dd{margin:0;font-weight:700;white-space:nowrap}
+.status{font-size:.9rem;min-height:1.55em}
+@media(max-width:760px){.workspace,.welcome{grid-template-columns:1fr}.welcome{margin:0}.intro{min-height:200px;padding:32px}.signin{padding:26px}main{padding:25px 16px}.card{padding:18px}.bar{padding:12px 16px}}
+</style>
+<script>document.addEventListener("DOMContentLoaded", () => {
+'use strict';
+
+const byId = id => document.getElementById(id);
+const signin = byId('signin');
+const form = byId('cabinet');
+const items = byId('items');
+const currency = new Intl.NumberFormat('pl-PL', { style: 'currency', currency: 'PLN' });
+const formatPrice = cents => currency.format(cents / 100);
+const storagePrefix = 're-design:kuchnie:v1:';
+
+let storageKey;
+let cabinets = [];
+let editingIndex = null;
+
+const cabinetRules = {
+  boardThickness: 18,
+  frontGap: 2,
+  shelfSetback: 20,
+  backThickness: 3,
+  railDepth: 100,
+};
+
+const pricingKey = 're-design:kuchnie:cennik:v1';
+const charges = [
+  {key:'board', name:'Płyta korpusowa', unit:'m²', initial:null},
+  {key:'front', name:'Materiał frontu', unit:'m²', initial:null},
+  {key:'hdf', name:'HDF', unit:'m²', initial:null},
+  {key:'abs', name:'Okleina ABS', unit:'mb', initial:1.2},
+  {key:'labor', name:'Usługa oklejania', unit:'mb', initial:4},
+];
+const accessories = [["feet","Nóżki"],["drawers","Szuflady"],["handles","Uchwyty"]];
+// Cięcie rozliczamy według liczby użytych arkuszy dla całej wyceny.
+const sheetCuttingRate = {key:'sheetCutting', initial:40};
+const priceEntries = [
+  ...charges,
+  sheetCuttingRate,
+  ...accessories.map(([key, name]) => ({key, name, unit:'szt.', initial:null})),
+];
+const pricingEntries = [...priceEntries, {key:'margin', initial:0}];
+const defaultRates = Object.fromEntries(pricingEntries.map(({key, initial}) => [key, initial]));
+const measurement = new Intl.NumberFormat('pl-PL', {maximumFractionDigits:4});
+let rates = {...defaultRates};
+
+function baseCabinetParts({width, height, depth, quantity}) {
+  const {boardThickness, frontGap, shelfSetback, backThickness, railDepth} = cabinetRules;
+  const innerWidth = width - 2 * boardThickness;
+  if (depth < 2 * railDepth) return null;
+  const dimensions = [
+    ['Bok', 'Płyta 18 mm', height, depth, 2, height, 'board'],
+    ['Dno pełne', 'Płyta 18 mm', innerWidth, depth, 1, innerWidth, 'board'],
+    ['Trawers', 'Płyta 18 mm', innerWidth, railDepth, 2, innerWidth, 'board'],
+    ['Półka', 'Płyta 18 mm', innerWidth, depth - shelfSetback, 1, 0, 'board'],
+    ['Front nakładany', 'Front wg zamówienia', width - 2 * frontGap, height - 2 * frontGap, 1, 0, 'front'],
+    ['Plecy nakładane', 'HDF ' + backThickness + ' mm', width, height, 1, 0, 'hdf'],
+  ];
+
+  if (dimensions.some(([, , length, breadth]) => length <= 0 || breadth <= 0)) return null;
+  return dimensions.map(([name, material, length, breadth, count, edge = 0, group]) => ({
+    name, material, length, breadth, count: count * quantity, edge, group,
+  }));
+}
+
+function measureParts(parts) {
+  const areas = {board: 0, hdf: 0, front: 0};
+  let edgeLength = 0;
+  for (const {length, breadth, count, edge, group} of parts) {
+    if (group) areas[group] += length * breadth * count;
+    edgeLength += edge * count;
+  }
+  return {board: areas.board / 1e6, hdf: areas.hdf / 1e6, front: areas.front / 1e6, abs: edgeLength / 1000, labor: edgeLength / 1000};
+}
+
+function materialCosts(parts) {
+  const amounts = measureParts(parts);
+  return charges.map(({key, name, unit}) => {
+    const rate = rates[key];
+    return {name, unit, amount: amounts[key], rate, cost: rate === null ? null : Math.round(amounts[key] * Math.round(rate * 100))};
+  });
+}
+
+function cabinetCost(cabinet, parts) {
+  const entries = [...(parts ? materialCosts(parts) : []), ...accessoryCosts(cabinet)];
+  return {
+    cost: entries.reduce((sum, item) => sum + (item.cost ?? 0), 0),
+    known: entries.some(item => item.cost !== null),
+    complete: Boolean(parts) && entries.every(item => item.cost !== null),
+  };
+}
+
+function renderParts(parts) {
+  const panel = document.createElement('details');
+  panel.className = 'parts';
+  const heading = document.createElement('summary');
+  heading.textContent = 'Formatki i koszty materiałów';
+  const notes = document.createElement('p');
+  panel.append(heading, notes);
+
+  if (!parts) {
+    notes.textContent = 'Wymiary korpusu są za małe dla wariantu z dwoma trawersami po 100 mm.';
+    return panel;
+  }
+
+  notes.textContent = 'Pełne dno między bokami i dwa trawersy po 100 mm. Okleina na przednich krawędziach boków, dna i trawersów. Korpus 18 mm, półka cofnięta o 20 mm, front z luzem po 2 mm, plecy HDF 3 mm nakładane na boki.';
+  panel.append(makeTable(['Element','Materiał','Wymiar (mm)','Szt.','Okleina / szt.'], parts.map(part => [
+    part.name, part.material, part.length + ' × ' + part.breadth, part.count, part.edge ? part.edge + ' mm' : '—',
+  ])));
+  panel.append(makeTable(['Składnik','Zużycie','Stawka netto','Koszt netto'], materialCosts(parts).map(({name, unit, amount, rate, cost}) => [
+    name, measurement.format(amount) + ' ' + unit,
+    rate === null ? 'Uzupełnij cennik' : formatPrice(rate * 100) + ' / ' + unit,
+    cost === null ? '—' : formatPrice(cost),
+  ])));
+  const scope = document.createElement('p');
+  scope.textContent = 'Koszt według powierzchni formatek i długości krawędzi, bez odpadu z rozkroju i dodatkowej robocizny.';
+  panel.append(scope);
+  return panel;
+}
+
+function makeTable(labels, rows) {
+  const table = document.createElement('table');
+  const header = table.createTHead().insertRow();
+  for (const label of labels) {
+    const cell = document.createElement('th');
+    cell.scope = 'col';
+    cell.textContent = label;
+    header.append(cell);
+  }
+  const body = table.createTBody();
+  for (const values of rows) {
+    const row = body.insertRow();
+    for (const value of values) row.insertCell().textContent = value;
+  }
+  return table;
+}
+
+function accessoryCosts(cabinet) {
+  return accessories.flatMap(([key, name]) => {
+    const quantity = (cabinet.accessories?.[key] ?? 0) * cabinet.quantity;
+    if (!quantity) return [];
+    const rate = rates[key];
+    return [{name, quantity, rate, cost: rate === null ? null : Math.round(rate * 100) * quantity}];
+  });
+}
+
+function renderAccessories(cabinet) {
+  const costs = accessoryCosts(cabinet);
+  if (!costs.length) return null;
+  const panel = document.createElement('details');
+  panel.className = 'parts';
+  const heading = document.createElement('summary');
+  const total = costs.reduce((sum, item) => sum + (item.cost ?? 0), 0);
+  const known = costs.some(item => item.cost !== null);
+  const missing = costs.some(item => item.cost === null);
+  heading.textContent = 'Akcesoria' + (known ? ' · ' + formatPrice(total) + ' netto' : '') + (missing ? ' · uzupełnij stawki' : '');
+  panel.append(heading, makeTable(['Akcesorium', 'Szt.', 'Stawka netto', 'Koszt netto'], costs.map(({name, quantity, rate, cost}) => [
+    name, quantity, rate === null ? 'Uzupełnij cennik' : formatPrice(rate * 100), cost === null ? '—' : formatPrice(cost),
+  ])));
+  return panel;
+}
+
+function sellingPrice(cost, margin) {
+  if (!Number.isFinite(margin) || margin < 0 || margin >= 100) return null;
+  const price = Math.round(cost * 10000 / (10000 - Math.round(margin * 100)));
+  return {price, profit: price - cost};
+}
+
+function renderMargin(cost, priced) {
+  const panel = byId('margin-summary');
+  panel.hidden = !cabinets.length;
+  const margin = rates.margin;
+  const result = priced ? sellingPrice(cost, margin) : null;
+  byId('margin-applied').textContent = margin === null ? 'Ustaw marżę w cenniku' : measurement.format(margin) + '%';
+  byId('sale-subtotal').textContent = result ? formatPrice(result.price) : 'Do ustalenia';
+  byId('profit-subtotal').textContent = result ? formatPrice(result.profit) : 'Do ustalenia';
+}
+
+function render(message = 'Wycena zapisywana w tej przeglądarce.') {
+  items.replaceChildren();
+  byId('empty').hidden = cabinets.length > 0;
+  let total = 0;
+  let priced = false;
+
+  cabinets.forEach((cabinet, index) => {
+    const parts = cabinet.type === 'Dolna' ? baseCabinetParts(cabinet) : null;
+    const estimate = cabinetCost(cabinet, parts);
+    total += estimate.cost;
+    priced ||= estimate.known;
+    const row = document.createElement('li');
+    const details = document.createElement('div');
+    const title = document.createElement('strong');
+    const description = document.createElement('p');
+    title.textContent = `Szafka ${cabinet.type.toLowerCase()} · ${estimate.known ? formatPrice(estimate.cost) + " netto" : "koszt do ustalenia"}`;
+    description.textContent = `${cabinet.width} × ${cabinet.height} × ${cabinet.depth} mm · ${cabinet.quantity} szt.`;
+    details.append(title, description);
+    if (!estimate.complete) {
+      const note = document.createElement('p');
+      note.textContent = cabinet.type !== 'Dolna'
+        ? 'Koszt materiałów tego typu szafki wymaga ustalenia konstrukcji.'
+        : parts ? 'Koszt częściowy. Uzupełnij brakujące stawki w cenniku.' : 'Sprawdź wymiary korpusu.';
+      details.append(note);
     }
-    main {
-      width: min(100%, 380px); padding: 22px; background: #192133;
-      border: 1px solid #333f59; border-radius: 24px;
-      box-shadow: 0 18px 50px #090c15a0;
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+
+    for (const [label, action] of [['Edytuj', () => edit(index)], ['Usuń', () => remove(index)]]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'secondary';
+      button.textContent = label;
+      button.setAttribute('aria-label', `${label} pozycję ${index + 1}`);
+      button.addEventListener('click', action);
+      actions.append(button);
     }
-    h1 { margin: 0 0 16px; font-size: 1.2rem; }
-    output {
-      display: block; min-height: 86px; padding: 18px 12px;
-      background: #101523; border-radius: 14px; text-align: right;
-      font: 600 clamp(1.35rem, 6vw, 2rem) system-ui, sans-serif;
-      font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
-      margin-bottom: 14px;
+
+    if (cabinet.type === 'Wisząca') {
+      const construction = document.createElement('p');
+      construction.textContent = 'Plecy HDF wpuszczane w rowek 20 mm od tyłu. Wymiar pleców do ustalenia.';
+      details.append(construction);
     }
-    .keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-    button {
-      min-height: 55px; border: 0; border-radius: 12px;
-      background: #2a3550; color: inherit; font: 600 1.25rem system-ui;
-      cursor: pointer;
-    }
-    button:hover { filter: brightness(1.2); }
-    button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
-    .operation { background: #39466a; }
-    .result { background: #a6f2cf; color: #10251c; }
-    .wide { grid-column: span 2; }
-  </style>
+    row.append(details, actions);
+    const accessoryPanel = renderAccessories(cabinet);
+    if (accessoryPanel) row.append(accessoryPanel);
+    if (cabinet.type === 'Dolna') row.append(renderParts(parts));
+    items.append(row);
+  });
+
+  const cuttingNote = byId('sheet-cutting-note');
+  cuttingNote.hidden = cabinets.length === 0;
+  const cuttingRate = rates[sheetCuttingRate.key];
+  cuttingNote.textContent = cuttingRate === null
+    ? 'Cięcie płyty do wyliczenia po rozkroju. Uzupełnij stawkę w cenniku.'
+    : 'Cięcie płyty do wyliczenia po rozkroju · ' + formatPrice(Math.round(cuttingRate * 100)) + ' netto za użyty arkusz.';
+  byId('sum-label').textContent = !cabinets.length ? 'Suma kosztów netto' : 'Suma policzonych kosztów netto';
+  byId('total').textContent = priced || !cabinets.length ? formatPrice(total) : 'Do ustalenia';
+  renderMargin(total, priced);
+  byId('status').textContent = message;
+}
+
+function save(nextCabinets) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(nextCabinets));
+  } catch {
+    byId('status').textContent = 'Zapis się nie powiódł. Sprawdź ustawienia pamięci przeglądarki.';
+    return false;
+  }
+  cabinets = nextCabinets;
+  render('Zapisano wycenę w tej przeglądarce.');
+  return true;
+}
+
+function resetEditor() {
+  editingIndex = null;
+  form.reset();
+  byId('editor-title').textContent = 'Dodaj szafkę';
+  byId('submit-cabinet').textContent = 'Dodaj do wyceny';
+  byId('cancel').hidden = true;
+}
+
+function edit(index) {
+  editingIndex = index;
+  const cabinet = cabinets[index];
+  for (const [name, value] of Object.entries(cabinet)) {
+    if (name === 'accessories' || name === 'accessoryPrices' || name === 'price') continue;
+    form.elements.namedItem(name).value = value;
+  }
+  for (const [key] of accessories) {
+    form.elements.namedItem(key).value = cabinet.accessories?.[key] ?? 0;
+  }
+  byId('editor-title').textContent = 'Edytuj szafkę';
+  byId('submit-cabinet').textContent = 'Zapisz zmiany';
+  byId('cancel').hidden = false;
+  form.elements.namedItem('type').focus();
+}
+
+function remove(index) {
+  if (save(cabinets.filter((_, position) => position !== index))) {
+    if (editingIndex === index) resetEditor();
+    else if (editingIndex !== null && editingIndex > index) editingIndex -= 1;
+    byId('submit-cabinet').focus();
+  }
+}
+
+signin.addEventListener('submit', event => {
+  event.preventDefault();
+  const field = signin.elements.namedItem('name');
+  const name = field.value.trim().normalize('NFC');
+  if (!name) {
+    field.setCustomValidity('Wpisz imię.');
+    field.reportValidity();
+    return;
+  }
+  setPricingView(false);
+  try {
+    rates = {...defaultRates, ...JSON.parse(localStorage.getItem(pricingKey) ?? '{}')};
+  } catch {
+    rates = {...defaultRates};
+  }
+  storageKey = storagePrefix + name.toLocaleLowerCase('pl-PL');
+  let message;
+  try {
+    const data = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+    if (!Array.isArray(data)) throw new Error('Nieprawidłowy zapis');
+    cabinets = data;
+  } catch {
+    cabinets = [];
+    message = 'Nie udało się odczytać wyceny z pamięci przeglądarki.';
+  }
+  byId('owner').textContent = `Wycena dla profilu: ${name}`;
+  byId('welcome').hidden = true;
+  byId('calculator').hidden = false;
+  byId('exit').hidden = false;
+  byId('workspace-title').focus();
+  render(message);
+});
+
+signin.elements.namedItem('name').addEventListener('input', event => event.target.setCustomValidity(''));
+
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  const fields = new FormData(form);
+  const cabinet = {
+    type: fields.get('type'),
+    width: Number(fields.get('width')),
+    height: Number(fields.get('height')),
+    depth: Number(fields.get('depth')),
+    quantity: Number(fields.get('quantity')),
+    accessories: Object.fromEntries(accessories.map(([key]) => [key, Number(fields.get(key))])),
+  };
+
+  const next = [...cabinets];
+  if (editingIndex === null) next.push(cabinet);
+  else next[editingIndex] = cabinet;
+  if (save(next)) {
+    resetEditor();
+    form.elements.namedItem('type').focus();
+  }
+});
+
+byId('cancel').addEventListener('click', () => {
+  resetEditor();
+  form.elements.namedItem('type').focus();
+});
+
+const priceForm = byId('price-form');
+
+function setPricingView(show) {
+  byId('quote-view').hidden = show;
+  byId('price-view').hidden = !show;
+  byId('show-quote').setAttribute('aria-pressed', String(!show));
+  byId('show-prices').setAttribute('aria-pressed', String(show));
+  if (show) {
+    for (const {key} of pricingEntries) priceForm.elements.namedItem(key).value = rates[key] ?? '';
+    byId('price-status').textContent = '';
+  }
+}
+
+byId('show-quote').addEventListener('click', () => setPricingView(false));
+byId('show-prices').addEventListener('click', () => setPricingView(true));
+priceForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const next = {...rates};
+  for (const {key} of pricingEntries) {
+    const input = priceForm.elements.namedItem(key);
+    next[key] = input.value === '' ? null : input.valueAsNumber;
+  }
+  try {
+    localStorage.setItem(pricingKey, JSON.stringify(next));
+  } catch {
+    byId('price-status').textContent = 'Zapis cennika się nie powiódł.';
+    return;
+  }
+  rates = next;
+  render();
+  byId('price-status').textContent = 'Zapisano cennik w tej przeglądarce.';
+});
+
+byId('exit').addEventListener('click', () => {
+  resetEditor();
+  byId('calculator').hidden = true;
+  byId('exit').hidden = true;
+  byId('welcome').hidden = false;
+  signin.elements.namedItem('name').focus();
+});
+
+});</script>
 </head>
 <body>
-  <main>
-    <h1>Kalkulator</h1>
-    <output id="display" aria-label="Wynik" aria-live="polite">0</output>
-    <div class="keys">
-      <button class="wide operation" data-key="Escape" aria-label="Wyczyść">AC</button>
-      <button class="operation" data-key="Backspace" aria-label="Usuń cyfrę">⌫</button>
-      <button class="operation" data-key="/" aria-label="Podziel">÷</button>
-      <button data-key="7">7</button><button data-key="8">8</button><button data-key="9">9</button>
-      <button class="operation" data-key="*" aria-label="Pomnóż">×</button>
-      <button data-key="4">4</button><button data-key="5">5</button><button data-key="6">6</button>
-      <button class="operation" data-key="-" aria-label="Odejmij">−</button>
-      <button data-key="1">1</button><button data-key="2">2</button><button data-key="3">3</button>
-      <button class="operation" data-key="+" aria-label="Dodaj">+</button>
-      <button class="wide" data-key="0">0</button>
-      <button data-key="," aria-label="Przecinek dziesiętny">,</button>
-      <button class="result" data-key="=" aria-label="Oblicz">=</button>
-    </div>
-  </main>
-  <script>
-    const display = document.querySelector('#display');
-    const operations = {
-      '+': (a, b) => a + b,
-      '-': (a, b) => a - b,
-      '*': (a, b) => a * b,
-      '/': (a, b) => a / b,
-    };
-    let entry = '0';
-    let subtotal = 0;
-    let pending = null;
-    let replaceEntry = true;
-    let hasError = false;
-
-    function clear() {
-      entry = '0';
-      subtotal = 0;
-      pending = null;
-      replaceEntry = true;
-      hasError = false;
-    }
-
-    function calculate() {
-      const operand = Number(entry);
-      const result = operations[pending](subtotal, operand);
-      if (!Number.isFinite(result)) {
-        clear();
-        hasError = true;
-        entry = operand === 0 ? 'Nie można dzielić przez zero' : 'Wynik poza zakresem';
-        return;
-      }
-      entry = String(Number(result.toPrecision(14)));
-    }
-
-    function press(key) {
-      if (key === 'Escape') {
-        clear();
-      } else if (/^\d$/.test(key) || key === ',') {
-        if (hasError) clear();
-        if (replaceEntry) entry = '0';
-        replaceEntry = false;
-        if (key === ',' && !entry.includes('.')) {
-          entry += '.';
-        } else if (key !== ',' && entry.length < 16) {
-          entry = entry === '0' ? key : entry + key;
-        }
-      } else if (key === 'Backspace') {
-        if (hasError) clear();
-        else if (!replaceEntry) entry = entry.slice(0, -1) || '0';
-      } else if (!hasError && Object.hasOwn(operations, key)) {
-        if (pending && !replaceEntry) calculate();
-        if (!hasError) {
-          subtotal = Number(entry);
-          pending = key;
-          replaceEntry = true;
-        }
-      } else if (key === '=' && pending && !replaceEntry) {
-        calculate();
-        pending = null;
-        replaceEntry = true;
-      }
-      display.textContent = entry.replace('.', ',');
-    }
-
-    document.querySelectorAll('[data-key]').forEach(button => {
-      button.addEventListener('click', () => press(button.dataset.key));
-    });
-
-    document.addEventListener('keydown', event => {
-      if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
-      if (event.key === 'Enter' && event.target instanceof HTMLButtonElement) return;
-      const key = { Enter: '=', '.': ',', Delete: 'Escape' }[event.key] ?? event.key;
-      if (/^[0-9,+*/=\-]$/.test(key) || key === 'Escape' || key === 'Backspace') {
-        event.preventDefault();
-        press(key);
-      }
-    });
-  </script>
+<header><div class="bar"><span class="brand">RE-DESIGN</span><button class="secondary" id="exit" hidden>Zmień imię</button></div></header>
+<main>
+<section class="welcome" id="welcome">
+<div class="intro"><h1>Kalkulator mebli Re-Design</h1><p>Wycena kuchni na wymiar</p></div>
+<div class="signin"><h2>Wejdź do kalkulatora</h2>
+<form id="signin"><label>Imię<input name="name" autocomplete="given-name" placeholder="Wpisz imię" required maxlength="50"></label><button>Otwórz kalkulator</button></form></div>
+</section>
+<section id="calculator" hidden>
+<h1 id="workspace-title" tabindex="-1">Wycena kuchni</h1>
+<p id="owner"></p>
+<nav class="tabs actions" aria-label="Moduł kuchni">
+<button id="show-quote" type="button" class="secondary" aria-pressed="true" aria-controls="quote-view">Wycena</button>
+<button id="show-prices" type="button" class="secondary" aria-pressed="false" aria-controls="price-view">Ustawienia cennika</button>
+</nav>
+<section id="price-view" class="card price-card" hidden>
+<h2>Cennik szafek</h2>
+<p>Kwoty netto. Cennik jest wspólny dla wycen w tej przeglądarce.</p>
+<form id="price-form">
+<table>
+<thead><tr><th scope="col">Składnik</th><th scope="col">Stawka netto</th></tr></thead>
+<tbody><tr><th scope="row"><label for="rate-board">Płyta korpusowa (zł/m²)</label></th><td><input id="rate-board" name="board" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr><tr><th scope="row"><label for="rate-hdf">HDF (zł/m²)</label></th><td><input id="rate-hdf" name="hdf" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr><tr><th scope="row"><label for="rate-abs">Okleina ABS (zł/mb)</label></th><td><input id="rate-abs" name="abs" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr><tr><th scope="row"><label for="rate-labor">Usługa oklejania (zł/mb)</label></th><td><input id="rate-labor" name="labor" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
+<tr><th scope="row"><label for="rate-front">Materiał frontu (zł/m²)</label></th><td><input id="rate-front" name="front" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
+<tr><th scope="row"><label for="rate-feet">Nóżki (zł/szt.)</label></th><td><input id="rate-feet" name="feet" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
+<tr><th scope="row"><label for="rate-drawers">Szuflady (zł/szt.)</label></th><td><input id="rate-drawers" name="drawers" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
+<tr><th scope="row"><label for="rate-handles">Uchwyty (zł/szt.)</label></th><td><input id="rate-handles" name="handles" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
+<tr><th scope="row"><label for="rate-sheet-cutting">Cięcie płyty (zł/arkusz)</label><small>Opłata za każdy arkusz użyty w rozkroju.</small></th><td><input id="rate-sheet-cutting" name="sheetCutting" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
+</tbody>
+</table>
+<label>Marża (%)
+<input id="rate-margin" name="margin" type="number" step="0.01" min="0" max="99.99" value="0" required aria-describedby="margin-help">
+</label>
+<small id="margin-help">Udział zysku w cenie sprzedaży netto. Przykład: przy koszcie 800 zł i marży 20% cena wynosi 1 000 zł netto.</small>
+<div class="actions"><button type="submit">Zapisz cennik</button></div>
+</form>
+<p id="price-status" class="status" role="status"></p>
+</section>
+<div class="workspace" id="quote-view">
+<section class="card">
+<h2 id="editor-title">Dodaj szafkę</h2>
+<form id="cabinet">
+<label>Typ szafki<select name="type"><option>Dolna</option><option>Wisząca</option><option>Słupek</option></select></label>
+<div class="fields">
+<label>Szerokość<input type="number" name="width" min="1" max="9999" placeholder="600" required aria-label="Szerokość w mm"></label>
+<label>Wysokość<input type="number" name="height" min="1" max="9999" placeholder="720" required aria-label="Wysokość w mm"></label>
+<label>Głębokość<input type="number" name="depth" min="1" max="9999" placeholder="560" required aria-label="Głębokość w mm"></label>
+</div>
+<small>Wymiary w milimetrach</small>
+<label>Liczba sztuk<input type="number" name="quantity" min="1" max="999" value="1" required></label>
+<fieldset class="accessory-fields"><legend>Akcesoria na jedną szafkę</legend>
+<small>Wpisz ilość. Zero pomija akcesorium.</small>
+<div class="fields">
+<label>Nóżki<input type="number" name="feet" min="0" max="999" value="0" step="1"></label>
+<label>Szuflady<input type="number" name="drawers" min="0" max="999" value="0" step="1"></label>
+<label>Uchwyty<input type="number" name="handles" min="0" max="999" value="0" step="1"></label>
+</div></fieldset>
+<div class="actions"><button id="submit-cabinet">Dodaj do wyceny</button><button type="button" class="secondary" id="cancel" hidden>Anuluj</button></div>
+</form>
+</section>
+<section class="card">
+<h2>Lista szafek</h2>
+<p id="empty">Dodaj pierwszą szafkę, aby rozpocząć wycenę.</p>
+<ul id="items"></ul>
+<div class="summary"><span id="sum-label">Suma kosztów netto</span><output id="total" aria-live="polite"></output></div>
+<p id="sheet-cutting-note" hidden></p>
+<section class="margin-summary" id="margin-summary" aria-label="Marża i cena sprzedaży" hidden>
+<dl>
+<div><dt>Marża</dt><dd id="margin-applied"></dd></div>
+<div><dt>Cena netto od policzonych kosztów</dt><dd id="sale-subtotal"></dd></div>
+<div><dt>Zysk od policzonych kosztów</dt><dd id="profit-subtotal"></dd></div>
+</dl>
+<p>Kwoty orientacyjne do czasu doliczenia cięcia i uzupełnienia pozostałych kosztów.</p>
+</section>
+<p class="status" id="status" role="status"></p>
+</section>
+</div>
+</section>
+</main>
 </body>
 </html>
