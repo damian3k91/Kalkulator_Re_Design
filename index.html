@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Kalkulator</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100svh; display: grid; place-items: center;
+      padding: 20px; background: #101523; color: #f3f6ff;
+      font: 1rem system-ui, sans-serif;
+    }
+    main {
+      width: min(100%, 380px); padding: 22px; background: #192133;
+      border: 1px solid #333f59; border-radius: 24px;
+      box-shadow: 0 18px 50px #090c15a0;
+    }
+    h1 { margin: 0 0 16px; font-size: 1.2rem; }
+    output {
+      display: block; min-height: 86px; padding: 18px 12px;
+      background: #101523; border-radius: 14px; text-align: right;
+      font: 600 clamp(1.35rem, 6vw, 2rem) system-ui, sans-serif;
+      font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+      margin-bottom: 14px;
+    }
+    .keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    button {
+      min-height: 55px; border: 0; border-radius: 12px;
+      background: #2a3550; color: inherit; font: 600 1.25rem system-ui;
+      cursor: pointer;
+    }
+    button:hover { filter: brightness(1.2); }
+    button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+    .operation { background: #39466a; }
+    .result { background: #a6f2cf; color: #10251c; }
+    .wide { grid-column: span 2; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Kalkulator</h1>
+    <output id="display" aria-label="Wynik" aria-live="polite">0</output>
+    <div class="keys">
+      <button class="wide operation" data-key="Escape" aria-label="Wyczyść">AC</button>
+      <button class="operation" data-key="Backspace" aria-label="Usuń cyfrę">⌫</button>
+      <button class="operation" data-key="/" aria-label="Podziel">÷</button>
+      <button data-key="7">7</button><button data-key="8">8</button><button data-key="9">9</button>
+      <button class="operation" data-key="*" aria-label="Pomnóż">×</button>
+      <button data-key="4">4</button><button data-key="5">5</button><button data-key="6">6</button>
+      <button class="operation" data-key="-" aria-label="Odejmij">−</button>
+      <button data-key="1">1</button><button data-key="2">2</button><button data-key="3">3</button>
+      <button class="operation" data-key="+" aria-label="Dodaj">+</button>
+      <button class="wide" data-key="0">0</button>
+      <button data-key="," aria-label="Przecinek dziesiętny">,</button>
+      <button class="result" data-key="=" aria-label="Oblicz">=</button>
+    </div>
+  </main>
+  <script>
+    const display = document.querySelector('#display');
+    const operations = {
+      '+': (a, b) => a + b,
+      '-': (a, b) => a - b,
+      '*': (a, b) => a * b,
+      '/': (a, b) => a / b,
+    };
+    let entry = '0';
+    let subtotal = 0;
+    let pending = null;
+    let replaceEntry = true;
+    let hasError = false;
+
+    function clear() {
+      entry = '0';
+      subtotal = 0;
+      pending = null;
+      replaceEntry = true;
+      hasError = false;
+    }
+
+    function calculate() {
+      const operand = Number(entry);
+      const result = operations[pending](subtotal, operand);
+      if (!Number.isFinite(result)) {
+        clear();
+        hasError = true;
+        entry = operand === 0 ? 'Nie można dzielić przez zero' : 'Wynik poza zakresem';
+        return;
+      }
+      entry = String(Number(result.toPrecision(14)));
+    }
+
+    function press(key) {
+      if (key === 'Escape') {
+        clear();
+      } else if (/^\d$/.test(key) || key === ',') {
+        if (hasError) clear();
+        if (replaceEntry) entry = '0';
+        replaceEntry = false;
+        if (key === ',' && !entry.includes('.')) {
+          entry += '.';
+        } else if (key !== ',' && entry.length < 16) {
+          entry = entry === '0' ? key : entry + key;
+        }
+      } else if (key === 'Backspace') {
+        if (hasError) clear();
+        else if (!replaceEntry) entry = entry.slice(0, -1) || '0';
+      } else if (!hasError && Object.hasOwn(operations, key)) {
+        if (pending && !replaceEntry) calculate();
+        if (!hasError) {
+          subtotal = Number(entry);
+          pending = key;
+          replaceEntry = true;
+        }
+      } else if (key === '=' && pending && !replaceEntry) {
+        calculate();
+        pending = null;
+        replaceEntry = true;
+      }
+      display.textContent = entry.replace('.', ',');
+    }
+
+    document.querySelectorAll('[data-key]').forEach(button => {
+      button.addEventListener('click', () => press(button.dataset.key));
+    });
+
+    document.addEventListener('keydown', event => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+      if (event.key === 'Enter' && event.target instanceof HTMLButtonElement) return;
+      const key = { Enter: '=', '.': ',', Delete: 'Escape' }[event.key] ?? event.key;
+      if (/^[0-9,+*/=\-]$/.test(key) || key === 'Escape' || key === 'Backspace') {
+        event.preventDefault();
+        press(key);
+      }
+    });
+  </script>
+</body>
+</html>
