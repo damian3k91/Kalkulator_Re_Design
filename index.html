@@ -556,6 +556,7 @@ function save(nextCabinets) {
     return false;
   }
   cabinets = nextCabinets;
+  queueDraft();
   render('Zapisano wycenę w tej przeglądarce.');
   return true;
 }
@@ -847,6 +848,141 @@ async function cloudAction(action, status = byId('cloud-status')) {
   }
 }
 
+let draftState;
+let draftTimer;
+let guestStorageKey;
+
+function cacheDraft(state) {
+  try {
+    localStorage.setItem(storagePrefix + 'cloud-draft:' + state.owner, JSON.stringify({
+      base:state.base, pending:state.pending, inFlight:state.inFlight,
+    }));
+  } catch {
+    // Zapisy w Supabase nadal działają przy niedostępnej pamięci lokalnej.
+  }
+}
+
+function queueDraft() {
+  const state = draftState;
+  if (!state) return;
+  state.pending = {revision:crypto.randomUUID(), cabinets, quote_id:quoteId};
+  cacheDraft(state);
+  if (!state.conflict && state.available) {
+    byId('draft-status').textContent = 'Szkic czeka na automatyczny zapis.';
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(syncDraft, 1000);
+  }
+}
+
+async function syncDraft() {
+  const state = draftState;
+  if (!state?.available || !state.pending || state.inFlight || state.conflict) return;
+  const snapshot = state.pending;
+  state.inFlight = snapshot;
+  cacheDraft(state);
+  const table = database.from('furniture_quote_drafts');
+  try {
+    const {data, error} = state.base
+      ? await table.update(snapshot).eq('owner_id', state.owner).eq('revision', state.base).select('revision').maybeSingle()
+      : await table.insert({...snapshot, owner_id:state.owner}).select('revision').single();
+    if (error && error.code !== '23505') throw error;
+    if (!data) {
+      const current = await database.from('furniture_quote_drafts').select('revision')
+        .eq('owner_id', state.owner).maybeSingle();
+      if (current.error) throw current.error;
+      if (current.data?.revision !== snapshot.revision) {
+        state.conflict = true;
+        if (draftState === state) {
+          byId('draft-status').textContent = 'Szkic w bazie zmienił się w innej karcie lub na innym urządzeniu. Zachowano kopię lokalną.';
+          byId('draft-replace').hidden = false;
+        }
+        return;
+      }
+    }
+    state.base = snapshot.revision;
+    if (state.pending === snapshot) state.pending = null;
+    if (draftState === state && !state.pending) byId('draft-status').textContent = 'Szkic zapisany automatycznie w Supabase.';
+  } catch {
+    if (draftState === state) {
+      byId('draft-status').textContent = 'Zapis w chmurze się nie powiódł. Ponowimy próbę.';
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(syncDraft, 15000);
+    }
+    return;
+  } finally {
+    state.inFlight = null;
+    cacheDraft(state);
+  }
+  if (draftState === state && state.pending) void syncDraft();
+}
+
+async function restoreDraft() {
+  if (draftState?.available) return;
+  const owner = cloudUser.id;
+  const {data, error} = await database.from('furniture_quote_drafts')
+    .select('revision, cabinets, quote_id').eq('owner_id', owner).maybeSingle();
+  let cached = {};
+  try {
+    cached = JSON.parse(localStorage.getItem(storagePrefix + 'cloud-draft:' + owner) ?? '{}') ?? {};
+  } catch {
+    // Odczyt szkicu z chmury jest nadal możliwy.
+  }
+  const remoteRevision = data?.revision ?? null;
+  const pending = cached.pending?.revision === remoteRevision ? null : cached.pending ?? null;
+  const ownWrite = remoteRevision && remoteRevision === cached.inFlight?.revision;
+  const base = ownWrite ? remoteRevision : cached.base ?? null;
+  const conflict = !error && Boolean(pending && base !== remoteRevision);
+  draftState = {owner, available:!error, pending, base:pending ? base : remoteRevision, conflict};
+  const source = pending ?? data;
+  if (source) {
+    cabinets = source.cabinets;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(cabinets));
+    } catch {
+      // Szkic został już wczytany do bieżącej karty.
+    }
+    quoteId = quotes.some(quote => quote.id === source.quote_id) ? source.quote_id : null;
+    updateTabState({quoteId, quoteUser:owner});
+    resetEditor();
+  }
+  if (error) {
+    byId('draft-status').textContent = error.code === 'PGRST205' || error.code === '42P01'
+      ? 'Automatyczny zapis w chmurze wymaga migracji Supabase.'
+      : 'Nie udało się wczytać szkicu z bazy.';
+  } else if (conflict) {
+    byId('draft-status').textContent = 'W bazie jest inna wersja szkicu. Wczytano kopię z tego urządzenia.';
+    byId('draft-replace').hidden = false;
+  } else if (pending) {
+    void syncDraft();
+  } else if (data) {
+    byId('draft-status').textContent = 'Wczytano szkic z Supabase.';
+  } else if (cabinets.length) {
+    queueDraft();
+  } else {
+    byId('draft-status').textContent = 'Automatyczny zapis szkicu jest włączony.';
+  }
+}
+
+byId('draft-replace').addEventListener('click', () => cloudAction(async () => {
+  const state = draftState;
+  if (!state?.conflict || !confirm('Zastąpić szkic w chmurze aktualną wersją z tego urządzenia?')) {
+    return 'Zachowano obie wersje szkicu.';
+  }
+  const {data, error} = await database.from('furniture_quote_drafts')
+    .select('revision').eq('owner_id', state.owner).maybeSingle();
+  if (error) throw error;
+  state.base = data?.revision ?? null;
+  state.conflict = false;
+  byId('draft-replace').hidden = true;
+  queueDraft();
+  return 'Szkic z tego urządzenia czeka na zapis.';
+}));
+
+window.addEventListener('online', syncDraft);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') void syncDraft();
+});
+
 async function refreshCloud() {
   const personal = await database.from('furniture_user_price_lists')
     .select('rates').eq('owner_id', cloudUser.id).maybeSingle();
@@ -867,6 +1003,8 @@ async function refreshCloud() {
     .select('id, name, owner_id, created_at').order('created_at', {ascending: false});
   if (saved.error) throw saved.error;
   quotes = saved.data;
+  await restoreDraft();
+  render();
   const select = byId('saved-quotes');
   select.replaceChildren(new Option('Wybierz zapisaną wycenę', ''));
   for (const quote of quotes) select.add(new Option(quote.name, quote.id));
@@ -874,7 +1012,7 @@ async function refreshCloud() {
   select.value = currentQuote?.id ?? '';
   byId('cloud-quote-name').value = currentQuote?.name ?? '';
   byId('cloud-actions').hidden = false;
-  byId('cloud-retry').hidden = !usingLegacyRates;
+  byId('cloud-retry').hidden = !usingLegacyRates && Boolean(draftState?.available);
   setCloudConnection(true);
   return usingLegacyRates
     ? 'Wczytano dotychczasowy cennik. Cenniki osobiste czekają na migrację Supabase.'
@@ -896,6 +1034,14 @@ async function openDatabase() {
 }
 
 async function showCloudSession(user) {
+  guestStorageKey = storageKey;
+  storageKey = storagePrefix + 'account:' + user.id;
+  try {
+    const localCabinets = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
+    if (Array.isArray(localCabinets)) cabinets = localCabinets;
+  } catch {
+    // Pozostaw szkic widoczny przed logowaniem.
+  }
   cloudUser = user;
   personalRatesLoaded = false;
   usingLegacyRates = false;
@@ -950,6 +1096,7 @@ async function deleteCloudQuote(quote) {
     quoteId = null;
     updateTabState({quoteId:null, quoteUser:null});
     byId('cloud-quote-name').value = '';
+    queueDraft();
   }
   return 'Usunięto wycenę z chmury. Szkic pozostał w przeglądarce.';
 }
@@ -974,6 +1121,7 @@ byId('load-cloud-quote').addEventListener('click', () => cloudAction(async () =>
   quoteId = id;
   updateTabState({quoteId, quoteUser:cloudUser.id});
   byId('cloud-quote-name').value = data.name;
+  queueDraft();
   return 'Wczytano wycenę.';
 }));
 
@@ -988,6 +1136,7 @@ byId('save-cloud-quote').addEventListener('click', () => cloudAction(async () =>
   quoteId = data.id;
   updateTabState({quoteId, quoteUser:cloudUser.id});
   byId('saved-quotes').value = quoteId;
+  queueDraft();
   return 'Zapisano nową wycenę w bazie.';
 }));
 
@@ -1014,10 +1163,23 @@ async function savePersonalPrices(next) {
 }
 
 async function signOutOfCloud() {
+  await syncDraft();
   const {error} = await database.auth.signOut({scope: 'local'});
   if (error) throw error;
 
   cloudUser = null;
+  draftState = undefined;
+  storageKey = guestStorageKey;
+  try {
+    const guest = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+    cabinets = Array.isArray(guest) ? guest : [];
+  } catch {
+    cabinets = [];
+  }
+  resetEditor();
+  clearTimeout(draftTimer);
+  byId('draft-status').textContent = '';
+  byId('draft-replace').hidden = true;
   setCloudConnection(false);
   personalRatesLoaded = false;
   usingLegacyRates = false;
@@ -1108,6 +1270,8 @@ if (typeof savedTab.name === 'string' && savedTab.name) {
 </div>
 <button type="button" class="secondary" id="cloud-retry" hidden>Ponów wczytywanie danych</button>
 <button type="button" class="secondary" id="cloud-logout" hidden>Wyloguj</button>
+<p id="draft-status" class="status" role="status"></p>
+<button type="button" class="secondary" id="draft-replace" hidden>Zastąp szkic w chmurze</button>
 <div class="cloud-feedback">
 <span id="cloud-connection" class="cloud-connection" data-connected="false" role="status">Brak połączenia</span>
 <p id="cloud-status" class="status" role="status"></p>
