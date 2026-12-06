@@ -721,14 +721,32 @@ function readPriceForm() {
   return next;
 }
 
+function fillPriceForm(values) {
+  for (const {key} of pricingEntries) priceForm.elements.namedItem(key).value = values[key] ?? '';
+  byId('rate-drawer-color').value = values.drawerColor ?? '';
+}
+
+function updatePriceMode() {
+  const button = byId('save-prices');
+  const canEditShared = cloudUser?.app_metadata?.calculator_price_admin === true;
+  button.textContent = cloudUser ? 'Zapisz w Supabase' : 'Zapisz cennik lokalnie';
+  button.disabled = cloudBusy || (Boolean(cloudUser) && !canEditShared);
+  byId('import-local-prices').hidden = !canEditShared;
+  byId('import-local-prices').disabled = cloudBusy;
+  byId('price-mode').textContent = cloudUser
+    ? canEditShared ? 'Cennik wspólny dla zalogowanych użytkowników. Kwoty netto.'
+      : 'Cennik wspólny. Do zapisu zmian potrzebujesz uprawnienia administratora cennika.'
+    : 'Cennik lokalny. Zaloguj się do Supabase, aby wczytać wspólny cennik.';
+}
+
 function setPricingView(show) {
   byId('quote-view').hidden = show;
   byId('price-view').hidden = !show;
   byId('show-quote').setAttribute('aria-pressed', String(!show));
   byId('show-prices').setAttribute('aria-pressed', String(show));
   if (show) {
-    for (const {key} of pricingEntries) priceForm.elements.namedItem(key).value = rates[key] ?? '';
-    byId('rate-drawer-color').value = rates.drawerColor ?? '';
+    fillPriceForm(rates);
+    updatePriceMode();
     byId('price-status').textContent = '';
   }
 }
@@ -741,9 +759,18 @@ byId('show-prices').addEventListener('click', () => {
   updateTabState({prices:true});
   setPricingView(true);
 });
+byId('import-local-prices').addEventListener('click', () => {
+  fillPriceForm(readLocalRates());
+  byId('price-status').textContent = 'Wczytano stawki z przeglądarki do formularza. Zapisz w Supabase, aby udostępnić je zespołowi.';
+});
 priceForm.addEventListener('submit', event => {
   event.preventDefault();
+  if (byId('save-prices').disabled) return;
   const next = readPriceForm();
+  if (cloudUser) {
+    cloudAction(() => saveSharedPrices(next), byId('price-status'));
+    return;
+  }
   try {
     localStorage.setItem(pricingKey, JSON.stringify(next));
   } catch {
@@ -770,25 +797,30 @@ function leaveLocalProfile() {
 const cloud = byId('cloud-panel');
 let database;
 let cloudUser;
+let cloudBusy = false;
 let quotes = [];
 let quoteId = null;
 
-async function cloudAction(action) {
+async function cloudAction(action, status = byId('cloud-status')) {
+  if (cloudBusy) return;
+  cloudBusy = true;
   const controls = [...cloud.querySelectorAll('button, input, select')];
   const disabled = controls.map(control => control.disabled);
   controls.forEach(control => control.disabled = true);
   byId('exit').disabled = true;
-  byId('cloud-status').textContent = 'Łączenie…';
+  updatePriceMode();
+  status.textContent = 'Łączenie…';
   try {
-    byId('cloud-status').textContent = await action();
+    status.textContent = await action();
   } catch (error) {
     const message = error.code === 'PGRST205'
       ? 'Brakuje tabel kalkulatora w Supabase. Uruchom migrację SQL.'
       : 'Operacja w Supabase nie powiodła się. Sprawdź konto, uprawnienia lub połączenie.';
-    byId('cloud-status').textContent = message;
+    status.textContent = message;
   } finally {
     controls.forEach((control, index) => control.disabled = disabled[index]);
-    byId('save-cloud-prices').disabled = cloudUser?.app_metadata?.calculator_price_admin !== true;
+    cloudBusy = false;
+    updatePriceMode();
     byId('exit').disabled = false;
   }
 }
@@ -895,16 +927,14 @@ byId('update-cloud-quote').addEventListener('click', () => cloudAction(async () 
   return 'Zaktualizowano wycenę w bazie.';
 }));
 
-byId('save-cloud-prices').addEventListener('click', () => cloudAction(async () => {
-  if (!priceForm.reportValidity()) return 'Sprawdź stawki w formularzu cennika.';
-  const next = readPriceForm();
-  const {error} = await database.from('furniture_price_list').update({rates: next})
-    .eq('id', true).select('id').single();
+async function saveSharedPrices(next) {
+  const {data, error} = await database.from('furniture_price_list').update({rates: next})
+    .eq('id', true).select('rates').single();
   if (error) throw error;
-  rates = {...defaultRates, ...next};
+  rates = {...defaultRates, ...data.rates};
   render();
-  return 'Zapisano wspólny cennik w bazie.';
-}));
+  return 'Zapisano wspólny cennik w Supabase.';
+}
 
 async function signOutOfCloud() {
   const {error} = await database.auth.signOut({scope: 'local'});
@@ -1002,7 +1032,7 @@ if (typeof savedTab.name === 'string' && savedTab.name) {
 </nav>
 <section id="price-view" class="card price-card" hidden>
 <h2>Cennik szafek</h2>
-<p>Kwoty netto. Cennik jest wspólny dla wycen w tej przeglądarce.</p>
+<p id="price-mode">Cennik lokalny. Zaloguj się do Supabase, aby wczytać wspólny cennik.</p>
 <form id="price-form">
 <table>
 <thead><tr><th scope="col">Składnik</th><th scope="col">Stawka netto</th></tr></thead>
@@ -1026,7 +1056,7 @@ if (typeof savedTab.name === 'string' && savedTab.name) {
 <input id="rate-margin" name="margin" type="number" step="0.01" min="0" max="99.99" value="0" required aria-describedby="margin-help">
 </label>
 <small id="margin-help">Udział zysku w cenie sprzedaży netto. Przykład: przy koszcie 800 zł i marży 20% cena wynosi 1 000 zł netto.</small>
-<div class="actions"><button type="submit">Zapisz cennik lokalnie</button><button type="button" id="save-cloud-prices" disabled>Zapisz wspólny cennik</button></div>
+<div class="actions"><button type="submit" id="save-prices">Zapisz cennik lokalnie</button><button type="button" class="secondary" id="import-local-prices" hidden>Wczytaj stawki z tej przeglądarki</button></div>
 </form>
 <p id="price-status" class="status" role="status"></p>
 </section>
