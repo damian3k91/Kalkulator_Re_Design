@@ -333,6 +333,14 @@ function remove(index) {
   }
 }
 
+function readLocalRates() {
+  try {
+    return {...defaultRates, ...JSON.parse(localStorage.getItem(pricingKey) ?? '{}')};
+  } catch {
+    return {...defaultRates};
+  }
+}
+
 signin.addEventListener('submit', event => {
   event.preventDefault();
   const field = signin.elements.namedItem('name');
@@ -343,11 +351,7 @@ signin.addEventListener('submit', event => {
     return;
   }
   setPricingView(false);
-  try {
-    rates = {...defaultRates, ...JSON.parse(localStorage.getItem(pricingKey) ?? '{}')};
-  } catch {
-    rates = {...defaultRates};
-  }
+  rates = readLocalRates();
   storageKey = storagePrefix + name.toLocaleLowerCase('pl-PL');
   let message;
   try {
@@ -427,13 +431,13 @@ priceForm.addEventListener('submit', event => {
   byId('price-status').textContent = 'Zapisano cennik w tej przeglądarce.';
 });
 
-byId('exit').addEventListener('click', () => {
+function leaveLocalProfile() {
   resetEditor();
   byId('calculator').hidden = true;
   byId('exit').hidden = true;
   byId('welcome').hidden = false;
   signin.elements.namedItem('name').focus();
-});
+}
 
 
 const cloud = byId('cloud-panel');
@@ -494,6 +498,7 @@ byId('cloud-login').addEventListener('submit', event => {
     byId('cloud-login').elements.namedItem('password').value = '';
     if (error) throw error;
     cloudUser = data.user;
+    byId('cloud-logout').hidden = false;
     await refreshCloud();
     byId('cloud-login').hidden = true;
     byId('cloud-actions').hidden = false;
@@ -557,17 +562,39 @@ byId('save-cloud-prices').addEventListener('click', () => cloudAction(async () =
   return 'Zapisano wspólny cennik w bazie.';
 }));
 
-byId('exit').addEventListener('click', () => {
-  if (cloudUser) void database.auth.signOut({scope: 'local'});
+async function signOutOfCloud() {
+  const {error} = await database.auth.signOut({scope: 'local'});
+  if (error) throw error;
+
   cloudUser = null;
   quoteId = null;
   quotes = [];
+  byId('saved-quotes').replaceChildren();
   byId('cloud-login').reset();
   byId('cloud-login').hidden = false;
   byId('cloud-actions').hidden = true;
-  byId('cloud-status').textContent = '';
+  byId('cloud-logout').hidden = true;
   byId('cloud-quote-name').value = '';
-  byId('save-cloud-prices').disabled = true;
+  rates = readLocalRates();
+  if (!byId('price-view').hidden) setPricingView(true);
+  render();
+}
+
+byId('cloud-logout').addEventListener('click', () => cloudAction(async () => {
+  await signOutOfCloud();
+  return 'Wylogowano z Supabase.';
+}));
+
+byId('exit').addEventListener('click', () => {
+  if (!cloudUser) {
+    leaveLocalProfile();
+    return;
+  }
+  cloudAction(async () => {
+    await signOutOfCloud();
+    leaveLocalProfile();
+    return '';
+  });
 });
 
 });</script>
@@ -599,6 +626,7 @@ byId('exit').addEventListener('click', () => {
 <button type="button" id="update-cloud-quote">Aktualizuj wczytaną</button>
 </div>
 </div>
+<button type="button" class="secondary" id="cloud-logout" hidden>Wyloguj</button>
 <p id="cloud-status" role="status"></p>
 </section>
 
