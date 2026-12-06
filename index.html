@@ -821,6 +821,7 @@ async function cloudAction(action, status = byId('cloud-status')) {
     controls.forEach((control, index) => control.disabled = disabled[index]);
     cloudBusy = false;
     updatePriceMode();
+    updateDeleteQuoteButton();
     byId('exit').disabled = false;
   }
 }
@@ -881,6 +882,42 @@ byId('cloud-login').addEventListener('submit', event => {
     quoteId = context.quoteUser === data.user.id ? context.quoteId ?? null : null;
     return showCloudSession(data.user);
   });
+});
+
+function selectedOwnedQuote() {
+  const id = byId('saved-quotes').value;
+  return quotes.find(quote => quote.id === id && quote.owner_id === cloudUser?.id);
+}
+
+function updateDeleteQuoteButton() {
+  byId('delete-cloud-quote').disabled = cloudBusy || !selectedOwnedQuote();
+}
+
+byId('saved-quotes').addEventListener('change', updateDeleteQuoteButton);
+
+async function deleteCloudQuote(quote) {
+  const {error} = await database.from('furniture_quotes').delete()
+    .eq('id', quote.id).eq('owner_id', cloudUser.id).select('id').single();
+  if (error?.code === '42501') return 'Brak uprawnienia do usuwania. Sprawdź migrację w Supabase.';
+  if (error) throw error;
+
+  quotes = quotes.filter(item => item.id !== quote.id);
+  const select = byId('saved-quotes');
+  const option = [...select.options].find(item => item.value === quote.id);
+  option?.remove();
+  select.value = '';
+  if (quoteId === quote.id) {
+    quoteId = null;
+    updateTabState({quoteId:null, quoteUser:null});
+    byId('cloud-quote-name').value = '';
+  }
+  return 'Usunięto wycenę z chmury. Szkic pozostał w przeglądarce.';
+}
+
+byId('delete-cloud-quote').addEventListener('click', () => {
+  const quote = selectedOwnedQuote();
+  if (!quote || !confirm(`Usunąć wycenę „${quote.name}” z chmury? Tej operacji nie można cofnąć.`)) return;
+  cloudAction(() => deleteCloudQuote(quote));
 });
 
 byId('load-cloud-quote').addEventListener('click', () => cloudAction(async () => {
@@ -1015,7 +1052,10 @@ if (typeof savedTab.name === 'string' && savedTab.name) {
 </form>
 <div id="cloud-actions" hidden>
 <label>Zapisane wyceny <select id="saved-quotes"></select></label>
+<div class="actions">
 <button type="button" id="load-cloud-quote">Wczytaj</button>
+<button type="button" class="secondary" id="delete-cloud-quote" disabled>Usuń wycenę</button>
+</div>
 <label>Nazwa wyceny <input id="cloud-quote-name" maxlength="120"></label>
 <div class="actions">
 <button type="button" id="save-cloud-quote">Zapisz jako nową</button>
