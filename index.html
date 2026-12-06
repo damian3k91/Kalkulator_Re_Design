@@ -130,7 +130,7 @@ button:not(:disabled):hover{filter:brightness(.88)}
 label.project-check{display:flex;align-items:center;gap:8px;grid-column:1/-1}
 .editor-switch{margin-bottom:16px}
 .editor-switch [aria-pressed="true"]{background:var(--gold-dark);color:white}
-.price-card caption{text-align:left;font-weight:700;margin-bottom:8px}
+.panel-rate-group{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));align-items:start;gap:12px;padding:12px;border:1px solid var(--line);border-radius:8px}
 </style>
 <script>document.addEventListener("DOMContentLoaded", () => {
 'use strict';
@@ -1044,6 +1044,13 @@ function showDrawerRate() {
 drawerRateModel.addEventListener('change', showDrawerRate);
 showDrawerRate();
 
+const panelRateMaterial = byId('rate-panel-material');
+panelRateMaterial.addEventListener('change', () => {
+  for (const field of byId('panel-rate-fields').children) {
+    field.hidden = field.querySelector('input').name !== panelRateMaterial.value;
+  }
+});
+
 function readPriceForm() {
   const next = {...rates};
   for (const {key} of pricingEntries) {
@@ -1647,16 +1654,22 @@ if (typeof savedTab.name === 'string' && savedTab.name) {
 <tr><th scope="row"><label for="rate-sheet-cutting">Cięcie płyty (zł/arkusz)</label><small>Opłata za każdy arkusz użyty w rozkroju.</small></th><td><input id="rate-sheet-cutting" name="sheetCutting" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
 </tbody>
 </table>
-<table>
-<caption>Formatki meblowe</caption>
-<thead><tr><th scope="col">Materiał</th><th scope="col">Stawka netto</th></tr></thead>
-<tbody>
-<tr><th scope="row"><label for="rate-panelLaminate">Laminat (zł/m²)</label></th><td><input id="rate-panelLaminate" name="panelLaminate" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
-<tr><th scope="row"><label for="rate-panelLacquer">Lakier (zł/m²)</label></th><td><input id="rate-panelLacquer" name="panelLacquer" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
-<tr><th scope="row"><label for="rate-panelAcrylic">Akryl (zł/m²)</label></th><td><input id="rate-panelAcrylic" name="panelAcrylic" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
-<tr><th scope="row"><label for="rate-panelVeneer">Fornir (zł/m²)</label></th><td><input id="rate-panelVeneer" name="panelVeneer" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
-</tbody>
-</table>
+<div class="panel-rate-group">
+<label>Formatka meblowa
+<select id="rate-panel-material">
+<option value="panelLaminate">Laminat</option>
+<option value="panelLacquer">Lakier</option>
+<option value="panelAcrylic">Akryl</option>
+<option value="panelVeneer">Fornir</option>
+</select>
+</label>
+<div id="panel-rate-fields">
+<label>Stawka za laminat (zł/m² netto)<input id="rate-panelLaminate" name="panelLaminate" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></label>
+<label hidden>Stawka za lakier (zł/m² netto)<input id="rate-panelLacquer" name="panelLacquer" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></label>
+<label hidden>Stawka za akryl (zł/m² netto)<input id="rate-panelAcrylic" name="panelAcrylic" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></label>
+<label hidden>Stawka za fornir (zł/m² netto)<input id="rate-panelVeneer" name="panelVeneer" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></label>
+</div>
+</div>
 <label>Domyślny kolor szuflad
 <select id="rate-drawer-color"><option value="">Bez domyślnego koloru</option></select>
 </label>
