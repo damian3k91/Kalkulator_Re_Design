@@ -728,16 +728,16 @@ function fillPriceForm(values) {
 
 function updatePriceMode() {
   const button = byId('save-prices');
-  const canEditShared = sharedRatesLoaded && cloudUser?.app_metadata?.calculator_price_admin === true;
+  const canEditPersonal = Boolean(cloudUser) && personalRatesLoaded;
   button.textContent = cloudUser ? 'Zapisz w Supabase' : 'Zapisz cennik lokalnie';
-  button.disabled = cloudBusy || (Boolean(cloudUser) && !canEditShared);
-  byId('import-local-prices').hidden = !canEditShared;
+  button.disabled = cloudBusy || (Boolean(cloudUser) && !canEditPersonal);
+  byId('import-local-prices').hidden = !canEditPersonal;
   byId('import-local-prices').disabled = cloudBusy;
   byId('price-mode').textContent = cloudUser
-    ? !sharedRatesLoaded ? 'Czekam na cennik z Supabase. Zapis będzie dostępny po wczytaniu stawek.'
-      : canEditShared ? 'Cennik wczytany z Supabase. Te stawki obowiązują dla wszystkich wycen.'
-      : 'Cennik wczytany z Supabase. Do zapisu zmian potrzebujesz uprawnienia administratora cennika.'
-    : 'Cennik lokalny. Zaloguj się do Supabase, aby wczytać wspólny cennik.';
+    ? usingLegacyRates ? 'Wyświetlam dotychczasowe stawki. Zapis własnego cennika wymaga migracji Supabase.'
+      : personalRatesLoaded ? 'Twój cennik w Supabase. Te stawki obowiązują we wszystkich otwieranych przez Ciebie wycenach.'
+      : 'Czekam na Twój cennik z Supabase.'
+    : 'Cennik lokalny. Zaloguj się do Supabase, aby wczytać swój cennik.';
 }
 
 function setPricingView(show) {
@@ -762,14 +762,14 @@ byId('show-prices').addEventListener('click', () => {
 });
 byId('import-local-prices').addEventListener('click', () => {
   fillPriceForm(readLocalRates());
-  byId('price-status').textContent = 'Wczytano stawki z przeglądarki do formularza. Zapisz w Supabase, aby udostępnić je zespołowi.';
+  byId('price-status').textContent = 'Wczytano stawki z przeglądarki do formularza. Kliknij „Zapisz w Supabase”, aby zapisać je na swoim koncie.';
 });
 priceForm.addEventListener('submit', event => {
   event.preventDefault();
   if (byId('save-prices').disabled) return;
   const next = readPriceForm();
   if (cloudUser) {
-    cloudAction(() => saveSharedPrices(next), byId('price-status'));
+    cloudAction(() => savePersonalPrices(next), byId('price-status'));
     return;
   }
   try {
@@ -799,7 +799,8 @@ const cloud = byId('cloud-panel');
 let database;
 let cloudUser;
 let cloudBusy = false;
-let sharedRatesLoaded = false;
+let personalRatesLoaded = false;
+let usingLegacyRates = false;
 let quotes = [];
 let quoteId = null;
 
@@ -817,7 +818,7 @@ async function cloudAction(action, status = byId('cloud-status')) {
   } catch (error) {
     const message = error.code === 'PGRST205'
       ? 'Brakuje tabel kalkulatora w Supabase. Uruchom migrację SQL.'
-      : cloudUser && !sharedRatesLoaded
+      : cloudUser && !personalRatesLoaded
         ? 'Nie udało się wczytać cennika z bazy. Użyj przycisku „Ponów wczytywanie danych”.'
         : 'Operacja w Supabase nie powiodła się. Sprawdź konto, uprawnienia lub połączenie.';
     status.textContent = message;
@@ -831,10 +832,18 @@ async function cloudAction(action, status = byId('cloud-status')) {
 }
 
 async function refreshCloud() {
-  const priceList = await database.from('furniture_price_list').select('rates').eq('id', true).single();
-  if (priceList.error) throw priceList.error;
-  rates = {...defaultRates, ...priceList.data.rates};
-  sharedRatesLoaded = true;
+  const personal = await database.from('furniture_user_price_lists')
+    .select('rates').eq('owner_id', cloudUser.id).maybeSingle();
+  usingLegacyRates = personal.error?.code === 'PGRST205' || personal.error?.code === '42P01';
+  if (usingLegacyRates) {
+    const legacy = await database.from('furniture_price_list').select('rates').eq('id', true).single();
+    if (legacy.error) throw legacy.error;
+    rates = {...defaultRates, ...legacy.data.rates};
+  } else {
+    if (personal.error) throw personal.error;
+    rates = {...defaultRates, ...personal.data?.rates};
+    personalRatesLoaded = true;
+  }
   render();
   if (!byId('price-view').hidden) setPricingView(true);
 
@@ -849,8 +858,10 @@ async function refreshCloud() {
   select.value = currentQuote?.id ?? '';
   byId('cloud-quote-name').value = currentQuote?.name ?? '';
   byId('cloud-actions').hidden = false;
-  byId('cloud-retry').hidden = true;
-  return 'Połączono. Wczytano wspólny cennik.';
+  byId('cloud-retry').hidden = !usingLegacyRates;
+  return usingLegacyRates
+    ? 'Wczytano dotychczasowy cennik. Cenniki osobiste czekają na migrację Supabase.'
+    : 'Połączono. Wczytano Twój cennik.';
 }
 
 async function openDatabase() {
@@ -869,7 +880,8 @@ async function openDatabase() {
 
 async function showCloudSession(user) {
   cloudUser = user;
-  sharedRatesLoaded = false;
+  personalRatesLoaded = false;
+  usingLegacyRates = false;
   byId('cloud-logout').hidden = false;
   byId('cloud-login').hidden = true;
   byId('cloud-actions').hidden = true;
@@ -975,13 +987,13 @@ byId('update-cloud-quote').addEventListener('click', () => cloudAction(async () 
   return 'Zaktualizowano wycenę w bazie.';
 }));
 
-async function saveSharedPrices(next) {
-  const {data, error} = await database.from('furniture_price_list').update({rates: next})
-    .eq('id', true).select('rates').single();
+async function savePersonalPrices(next) {
+  const {data, error} = await database.from('furniture_user_price_lists')
+    .upsert({owner_id: cloudUser.id, rates: next}, {onConflict:'owner_id'}).select('rates').single();
   if (error) throw error;
   rates = {...defaultRates, ...data.rates};
   render();
-  return 'Zapisano wspólny cennik w Supabase.';
+  return 'Zapisano Twój cennik w Supabase.';
 }
 
 async function signOutOfCloud() {
@@ -989,7 +1001,8 @@ async function signOutOfCloud() {
   if (error) throw error;
 
   cloudUser = null;
-  sharedRatesLoaded = false;
+  personalRatesLoaded = false;
+  usingLegacyRates = false;
   quoteId = null;
   updateTabState({quoteId:null, quoteUser:null});
   quotes = [];
@@ -1086,7 +1099,7 @@ if (typeof savedTab.name === 'string' && savedTab.name) {
 </nav>
 <section id="price-view" class="card price-card" hidden>
 <h2>Cennik szafek</h2>
-<p id="price-mode">Cennik lokalny. Zaloguj się do Supabase, aby wczytać wspólny cennik.</p>
+<p id="price-mode">Cennik lokalny. Zaloguj się do Supabase, aby wczytać swój cennik.</p>
 <form id="price-form">
 <table>
 <thead><tr><th scope="col">Składnik</th><th scope="col">Stawka netto</th></tr></thead>
