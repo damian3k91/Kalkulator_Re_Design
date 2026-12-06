@@ -55,6 +55,14 @@ li button{font-size:.875rem;padding:5px 9px}
 .margin-summary dl{margin:12px 0 0}.margin-summary dl div{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}.margin-summary dd{margin:0;font-weight:700;white-space:nowrap}
 .status{font-size:.9rem;min-height:1.55em}
 @media(max-width:760px){.workspace,.welcome{grid-template-columns:1fr}.welcome{margin:0}.intro{min-height:200px;padding:32px 16px}.signin{padding:26px}main{padding:25px 16px}.card{padding:18px}.bar{padding:12px 16px}}
+.cut-view{grid-column:1/-1}
+.cut-settings{grid-template-columns:repeat(auto-fit,minmax(145px,1fr));align-items:end}
+.cut-settings .cut-rotation{display:flex;align-items:center;gap:8px;align-self:center}
+.cut-rotation input{width:auto}
+.cut-result{display:grid;gap:12px;margin-top:12px}
+.cut-result select{max-width:180px}
+.cut-diagram{position:relative;width:min(100%,760px);overflow:hidden;background:#ece8dd;outline:1px solid var(--line);border-radius:4px}
+.cut-piece{position:absolute;display:grid;place-items:center;overflow:hidden;padding:0 2px;background:#d0aa61;border:1px solid #79571f;color:#2c251b;font-size:clamp(.45rem,1.3vw,.8rem);white-space:nowrap}
 </style>
 <script>document.addEventListener("DOMContentLoaded", () => {
 'use strict';
@@ -251,14 +259,131 @@ function renderMargin(cost, priced) {
   byId('profit-subtotal').textContent = result ? formatPrice(result.profit) : 'Do ustalenia';
 }
 
+const cutForm = byId('cut-settings');
+let cutLayout = null;
+
+function packBoards(parts, width, height, kerf, rotate) {
+  const orientations = (w, h) => rotate && w !== h ? [[w, h], [h, w]] : [[w, h]];
+  const fits = parts.filter(part => orientations(part.length, part.breadth)
+    .some(([w, h]) => w <= width && h <= height));
+  const oversized = parts.reduce((sum, part) => sum + part.count, 0)
+    - fits.reduce((sum, part) => sum + part.count, 0);
+  const sheets = [];
+  let area = 0;
+  const ordered = [...fits].sort((a, b) => b.length * b.breadth - a.length * a.breadth);
+  for (const part of ordered) {
+    const sizes = orientations(part.length, part.breadth).filter(([w, h]) => w <= width && h <= height);
+    for (let copy = 0; copy < part.count; copy++) {
+      let target;
+      // Szukamy wolnego miejsca w istniejących rzędach, a potem miejsca na nowy rząd.
+      for (const sheet of sheets) {
+        for (const shelf of sheet.shelves) {
+          for (const [w, h] of sizes) {
+            if (shelf.x + w > width || h > shelf.height) continue;
+            const score = (width - shelf.x - w) * shelf.height + (shelf.height - h) * w;
+            if (!target || score < target.score) target = {sheet, shelf, w, h, score};
+          }
+        }
+      }
+      if (!target) {
+        const [w, h] = [...sizes].sort((a, b) => a[1] - b[1])
+          .find(([, h]) => sheets.some(sheet => sheet.y + h <= height)) ??
+          [...sizes].sort((a, b) => a[1] - b[1])[0];
+        let sheet = sheets.find(item => item.y + h <= height);
+        if (!sheet) {
+          sheet = {y:0, shelves:[], pieces:[], area:0};
+          sheets.push(sheet);
+        }
+        const shelf = {x:0, y:sheet.y, height:h};
+        sheet.shelves.push(shelf);
+        sheet.y += h + kerf;
+        target = {sheet, shelf, w, h};
+      }
+      const {sheet, shelf, w, h} = target;
+      sheet.pieces.push({name:part.name, x:shelf.x, y:shelf.y, w, h});
+      shelf.x += w + kerf;
+      sheet.area += w * h;
+      area += w * h;
+    }
+  }
+  return {sheets, area, oversized, width, height};
+}
+
+function drawCutSheet() {
+  const diagram = byId('cut-diagram');
+  diagram.replaceChildren();
+  if (!cutLayout?.sheets.length) return;
+  const {sheets, width, height} = cutLayout;
+  const index = Number(byId('cut-sheet').value);
+  const {pieces, area} = sheets[index];
+  diagram.style.aspectRatio = width + ' / ' + height;
+  const label = `Arkusz ${index + 1} · ${pieces.length} formatek · ${measurement.format(100 * (1 - area / (width * height)))}% odpadu`;
+  byId('cut-sheet-info').textContent = label;
+  diagram.setAttribute('aria-label', label);
+  for (const {name, x, y, w, h} of pieces) {
+    const piece = document.createElement('span');
+    piece.className = 'cut-piece';
+    piece.style.left = 100 * x / width + '%';
+    piece.style.top = 100 * y / height + '%';
+    piece.style.width = 100 * w / width + '%';
+    piece.style.height = 100 * h / height + '%';
+    piece.title = `${name} · ${w} × ${h} mm`;
+    piece.textContent = name;
+    diagram.append(piece);
+  }
+}
+
+function renderCutLayout(parts, excludedCabinets) {
+  byId('cut-view').hidden = !cabinets.length;
+  const width = cutForm.elements.namedItem('width').valueAsNumber;
+  const height = cutForm.elements.namedItem('height').valueAsNumber;
+  const kerf = cutForm.elements.namedItem('kerf').valueAsNumber;
+  const rotate = cutForm.elements.namedItem('rotate').checked;
+  const notes = [];
+  if (excludedCabinets) notes.push(`Pominięte pozycje bez formatek korpusu: ${excludedCabinets}.`);
+  const count = parts.reduce((sum, part) => sum + part.count, 0);
+  cutLayout = null;
+  if (!cutForm.checkValidity()) notes.push('Sprawdź wymiary arkusza i szerokość rzazu.');
+  else if (!count) notes.push('Brak formatek z płyty korpusowej do rozkroju.');
+  else if (count > 12000) notes.push('Rozkrój obsługuje maksymalnie 12 000 formatek w jednej wycenie.');
+  else cutLayout = packBoards(parts, width, height, kerf, rotate);
+
+  if (cutLayout?.oversized) notes.push(`Formatki większe od arkusza: ${cutLayout.oversized}.`);
+  const select = byId('cut-sheet');
+  const previous = select.selectedIndex;
+  select.replaceChildren();
+  byId('cut-result').hidden = !cutLayout?.sheets.length;
+  if (cutLayout?.sheets.length) {
+    const {sheets, area} = cutLayout;
+    const waste = sheets.length * width * height - area;
+    byId('cut-summary').textContent = `Arkusze: ${sheets.length} · Odpad: ${measurement.format(waste / 1e6)} m² (${measurement.format(100 * waste / (sheets.length * width * height))}%)`;
+    sheets.forEach((_, i) => select.add(new Option('Arkusz ' + (i + 1), i)));
+    select.selectedIndex = Math.max(0, Math.min(previous, sheets.length - 1));
+  }
+  byId('cut-status').textContent = notes.join(' ');
+  drawCutSheet();
+  return cutLayout?.sheets.length ?? 0;
+}
+
+cutForm.addEventListener('submit', event => {
+  event.preventDefault();
+  render();
+});
+cutForm.addEventListener('change', () => render());
+byId('cut-sheet').addEventListener('change', drawCutSheet);
+
 function render(message = 'Wycena zapisywana w tej przeglądarce.') {
   items.replaceChildren();
   byId('empty').hidden = cabinets.length > 0;
   let total = 0;
   let priced = false;
+  const boardParts = [];
+  let excludedCabinets = 0;
 
   cabinets.forEach((cabinet, index) => {
     const parts = cabinet.type === 'Dolna' ? baseCabinetParts(cabinet) : null;
+    if (parts) boardParts.push(...parts.filter(part => part.group === 'board'));
+    else excludedCabinets++;
     const estimate = cabinetCost(cabinet, parts);
     total += estimate.cost;
     priced ||= estimate.known;
@@ -304,9 +429,15 @@ function render(message = 'Wycena zapisywana w tej przeglądarce.') {
   const cuttingNote = byId('sheet-cutting-note');
   cuttingNote.hidden = cabinets.length === 0;
   const cuttingRate = rates[sheetCuttingRate.key];
-  cuttingNote.textContent = cuttingRate === null
-    ? 'Cięcie płyty do wyliczenia po rozkroju. Uzupełnij stawkę w cenniku.'
-    : 'Cięcie płyty do wyliczenia po rozkroju · ' + formatPrice(Math.round(cuttingRate * 100)) + ' netto za użyty arkusz.';
+  const sheets = renderCutLayout(boardParts, excludedCabinets);
+  const cuttingCost = sheets && cuttingRate !== null ? sheets * Math.round(cuttingRate * 100) : null;
+  if (cuttingCost !== null) {
+    total += cuttingCost;
+    priced = true;
+  }
+  cuttingNote.textContent = cuttingCost !== null
+    ? `Cięcie korpusów: ${formatPrice(cuttingCost)} netto · ${sheets} ark.`
+    : cuttingRate === null ? 'Uzupełnij stawkę cięcia w cenniku.' : 'Koszt cięcia do ustalenia.';
   byId('sum-label').textContent = !cabinets.length ? 'Suma kosztów netto' : 'Suma policzonych kosztów netto';
   byId('total').textContent = priced || !cabinets.length ? formatPrice(total) : 'Do ustalenia';
   renderMargin(total, priced);
@@ -768,9 +899,26 @@ byId('exit').addEventListener('click', () => {
 <div><dt>Cena netto od policzonych kosztów</dt><dd id="sale-subtotal"></dd></div>
 <div><dt>Zysk od policzonych kosztów</dt><dd id="profit-subtotal"></dd></div>
 </dl>
-<p>Kwoty orientacyjne do czasu doliczenia cięcia i uzupełnienia pozostałych kosztów.</p>
+<p>Kwoty orientacyjne do czasu uzupełnienia wszystkich kosztów.</p>
 </section>
 <p class="status" id="status" role="status"></p>
+</section>
+<section class="card cut-view" id="cut-view" hidden>
+<h2>Rozkrój płyty korpusowej 18 mm</h2>
+<p>Układ orientacyjny dla formatek szafek dolnych. Jasne pola to odpad, w tym rzaz.</p>
+<form id="cut-settings" class="cut-settings">
+<label>Długość arkusza (mm)<input type="number" name="width" min="1" max="9999" value="2800" required></label>
+<label>Szerokość arkusza (mm)<input type="number" name="height" min="1" max="9999" value="2070" required></label>
+<label>Rzaz (mm)<input type="number" name="kerf" min="0" max="50" step="0.1" value="3" required></label>
+<label class="cut-rotation"><input type="checkbox" name="rotate" checked> Zezwól na obrót o 90°</label>
+</form>
+<p id="cut-status" role="status"></p>
+<div id="cut-result" class="cut-result" hidden>
+<strong id="cut-summary" aria-live="polite"></strong>
+<label>Podgląd arkusza<select id="cut-sheet"></select></label>
+<div id="cut-diagram" class="cut-diagram" role="img"></div>
+<small id="cut-sheet-info"></small>
+</div>
 </section>
 </div>
 </section>
