@@ -1176,18 +1176,37 @@ byId('load-cloud-quote').addEventListener('click', () => cloudAction(async () =>
 }));
 
 byId('save-cloud-quote').addEventListener('click', () => cloudAction(async () => {
-  const name = byId('cloud-quote-name').value.trim();
+  const nameInput = byId('cloud-quote-name');
+  const name = nameInput.value.trim();
   if (!name || !cabinets.length) return 'Wpisz nazwę i dodaj przynajmniej jedną szafkę.';
-  const {data, error} = await database.from('furniture_quotes')
-    .insert({name, cabinets}).select('id, name, owner_id, created_at').single();
-  if (error) throw error;
-  quotes.unshift(data);
-  byId('saved-quotes').add(new Option(data.name, data.id), 1);
-  quoteId = data.id;
-  updateTabState({quoteId, quoteUser:cloudUser.id});
-  byId('saved-quotes').value = quoteId;
-  queueDraft();
-  return 'Zapisano nową wycenę w bazie.';
+
+  const workspace = byId('quote-view');
+  workspace.inert = true;
+  try {
+    const {data, error} = await database.from('furniture_quotes')
+      .insert({name, cabinets}).select('id, name, owner_id, created_at').single();
+    if (error) throw error;
+
+    quotes.unshift(data);
+    const select = byId('saved-quotes');
+    select.add(new Option(data.name, data.id), 1);
+    quoteId = null;
+    if (!save([])) {
+      quoteId = data.id;
+      select.value = quoteId;
+      updateTabState({quoteId, quoteUser:cloudUser.id});
+      queueDraft();
+      return 'Zapisano wycenę w bazie, ale nie udało się wyczyścić szkicu w przeglądarce.';
+    }
+
+    updateTabState({quoteId:null, quoteUser:null});
+    select.value = '';
+    nameInput.value = '';
+    resetEditor();
+    return 'Zapisano wycenę. Możesz rozpocząć nową.';
+  } finally {
+    workspace.inert = false;
+  }
 }));
 
 byId('update-cloud-quote').addEventListener('click', () => cloudAction(async () => {
