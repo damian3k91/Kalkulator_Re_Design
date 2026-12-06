@@ -51,7 +51,7 @@ li button{font-size:.875rem;padding:5px 9px}
 .parts th,.parts td{text-align:left;padding:7px 5px;border-top:1px solid var(--line)}
 .parts th:last-child,.parts td:last-child{text-align:right}
 .tabs,.price-card{margin-top:20px}.tabs [aria-pressed="true"]{background:var(--gold-dark);color:white}.price-card{max-width:620px}.price-card table{width:100%;border-collapse:collapse}.price-card th,.price-card td{text-align:left;padding:8px}.price-card tbody tr{border-top:1px solid var(--line)}
-.accessory-fields{min-width:0;margin:0;padding:10px;border:1px solid var(--line);border-radius:8px}.accessory-fields legend{font-weight:650}.accessory-fields .fields{margin-top:8px}
+.accessory-fields{min-width:0;margin:0;padding:10px;border:1px solid var(--line);border-radius:8px}.accessory-fields legend{font-weight:650}.accessory-fields .fields,.accessory-fields > label,#drawer-rate-fields{margin-top:8px}
 .margin-summary dl{margin:12px 0 0}.margin-summary dl div{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}.margin-summary dd{margin:0;font-weight:700;white-space:nowrap}
 .status{font-size:.9rem;min-height:1.55em}
 @media(max-width:760px){.workspace,.welcome{grid-template-columns:1fr}.welcome{margin:0}.intro{min-height:200px;padding:32px 16px}.signin{padding:26px}main{padding:25px 16px}.card{padding:18px}.bar{padding:12px 16px}}
@@ -87,6 +87,16 @@ const charges = [
   {key:'abs', name:'Okleina ABS', unit:'mb', initial:1.2},
   {key:'labor', name:'Usługa oklejania', unit:'mb', initial:4},
 ];
+const drawerModels = {
+  drawerGtv199: 'GTV Axis Pro H199',
+  drawerGtv164: 'GTV Axis Pro H164',
+  drawerGtv116: 'GTV Axis Pro H116',
+  drawerGtv84: 'GTV Axis Pro H84',
+  drawerBlum199: 'Blum Tandembox H199',
+  drawerBlum167: 'Blum Tandembox H167',
+  drawerBlum84: 'Blum Tandembox H84',
+};
+const drawerColors = {white:'Biały', black:'Czarny', grey:'Szary', anthracite:'Antracyt'};
 const accessories = [["feet","Nóżki"],["drawers","Szuflady"],["handles","Uchwyty"]];
 // Cięcie rozliczamy według liczby użytych arkuszy dla całej wyceny.
 const sheetCuttingRate = {key:'sheetCutting', initial:40};
@@ -95,7 +105,11 @@ const priceEntries = [
   sheetCuttingRate,
   ...accessories.map(([key, name]) => ({key, name, unit:'szt.', initial:null})),
 ];
-const pricingEntries = [...priceEntries, {key:'margin', initial:0}];
+const pricingEntries = [
+  ...priceEntries,
+  ...Object.keys(drawerModels).map(key => ({key, initial:null})),
+  {key:'margin', initial:0},
+];
 const defaultRates = Object.fromEntries(pricingEntries.map(({key, initial}) => [key, initial]));
 const measurement = new Intl.NumberFormat('pl-PL', {maximumFractionDigits:4});
 let rates = {...defaultRates};
@@ -195,8 +209,13 @@ function accessoryCosts(cabinet) {
   return accessories.flatMap(([key, name]) => {
     const quantity = (cabinet.accessories?.[key] ?? 0) * cabinet.quantity;
     if (!quantity) return [];
-    const rate = rates[key];
-    return [{name, quantity, rate, cost: rate === null ? null : Math.round(rate * 100) * quantity}];
+    const model = key === 'drawers' && Object.hasOwn(drawerModels, cabinet.drawerModel)
+      ? cabinet.drawerModel : null;
+    const color = key === 'drawers' && Object.hasOwn(drawerColors, cabinet.drawerColor)
+      ? drawerColors[cabinet.drawerColor].toLocaleLowerCase('pl-PL') : null;
+    const label = [model ? drawerModels[model] : name, color].filter(Boolean).join(' · ');
+    const rate = rates[model ?? key];
+    return [{name: label, quantity, rate, cost: rate === null ? null : Math.round(rate * 100) * quantity}];
   });
 }
 
@@ -319,11 +338,16 @@ function edit(index) {
   const cabinet = cabinets[index];
   for (const [name, value] of Object.entries(cabinet)) {
     if (name === 'accessories' || name === 'accessoryPrices' || name === 'price') continue;
-    form.elements.namedItem(name).value = value;
+    const input = form.elements.namedItem(name);
+    if (input) input.value = value;
   }
   for (const [key] of accessories) {
     form.elements.namedItem(key).value = cabinet.accessories?.[key] ?? 0;
   }
+  form.elements.namedItem('drawerModel').value = Object.hasOwn(drawerModels, cabinet.drawerModel)
+    ? cabinet.drawerModel : '';
+  form.elements.namedItem('drawerColor').value = Object.hasOwn(drawerColors, cabinet.drawerColor)
+    ? cabinet.drawerColor : '';
   byId('editor-title').textContent = 'Edytuj szafkę';
   byId('submit-cabinet').textContent = 'Zapisz zmiany';
   byId('cancel').hidden = false;
@@ -389,6 +413,12 @@ form.addEventListener('submit', event => {
     quantity: Number(fields.get('quantity')),
     accessories: Object.fromEntries(accessories.map(([key]) => [key, Number(fields.get(key))])),
   };
+  if (cabinet.accessories.drawers) {
+    const model = fields.get('drawerModel');
+    const color = fields.get('drawerColor') || rates.drawerColor;
+    if (Object.hasOwn(drawerModels, model)) cabinet.drawerModel = model;
+    if (Object.hasOwn(drawerColors, color)) cabinet.drawerColor = color;
+  }
 
   const next = [...cabinets];
   if (editingIndex === null) next.push(cabinet);
@@ -405,6 +435,42 @@ byId('cancel').addEventListener('click', () => {
 });
 
 const priceForm = byId('price-form');
+const drawerRateModel = byId('rate-drawer-model');
+const drawerRateFields = byId('drawer-rate-fields');
+
+for (const [key, label] of Object.entries(drawerModels)) {
+  drawerRateModel.add(new Option(label, key));
+  form.elements.namedItem('drawerModel').add(new Option(label, key));
+  const field = document.createElement('label');
+  field.textContent = 'Stawka netto (zł/szt.)';
+  const input = drawerRateFields.querySelector('input').cloneNode();
+  input.removeAttribute('id');
+  input.name = key;
+  field.append(input);
+  drawerRateFields.append(field);
+}
+for (const [key, label] of Object.entries(drawerColors)) {
+  byId('rate-drawer-color').add(new Option(label, key));
+  form.elements.namedItem('drawerColor').add(new Option(label, key));
+}
+
+function showDrawerRate() {
+  for (const field of drawerRateFields.children) {
+    field.hidden = field.querySelector('input').name !== drawerRateModel.value;
+  }
+}
+drawerRateModel.addEventListener('change', showDrawerRate);
+showDrawerRate();
+
+function readPriceForm() {
+  const next = {...rates};
+  for (const {key} of pricingEntries) {
+    const input = priceForm.elements.namedItem(key);
+    next[key] = input.value === '' ? null : input.valueAsNumber;
+  }
+  next.drawerColor = byId('rate-drawer-color').value || null;
+  return next;
+}
 
 function setPricingView(show) {
   byId('quote-view').hidden = show;
@@ -413,6 +479,7 @@ function setPricingView(show) {
   byId('show-prices').setAttribute('aria-pressed', String(show));
   if (show) {
     for (const {key} of pricingEntries) priceForm.elements.namedItem(key).value = rates[key] ?? '';
+    byId('rate-drawer-color').value = rates.drawerColor ?? '';
     byId('price-status').textContent = '';
   }
 }
@@ -421,11 +488,7 @@ byId('show-quote').addEventListener('click', () => setPricingView(false));
 byId('show-prices').addEventListener('click', () => setPricingView(true));
 priceForm.addEventListener('submit', event => {
   event.preventDefault();
-  const next = {...rates};
-  for (const {key} of pricingEntries) {
-    const input = priceForm.elements.namedItem(key);
-    next[key] = input.value === '' ? null : input.valueAsNumber;
-  }
+  const next = readPriceForm();
   try {
     localStorage.setItem(pricingKey, JSON.stringify(next));
   } catch {
@@ -558,10 +621,7 @@ byId('update-cloud-quote').addEventListener('click', () => cloudAction(async () 
 
 byId('save-cloud-prices').addEventListener('click', () => cloudAction(async () => {
   if (!priceForm.reportValidity()) return 'Sprawdź stawki w formularzu cennika.';
-  const next = Object.fromEntries(pricingEntries.map(({key}) => {
-    const input = priceForm.elements.namedItem(key);
-    return [key, input.value === '' ? null : input.valueAsNumber];
-  }));
+  const next = readPriceForm();
   const {error} = await database.from('furniture_price_list').update({rates: next})
     .eq('id', true).select('id').single();
   if (error) throw error;
@@ -650,11 +710,19 @@ byId('exit').addEventListener('click', () => {
 <tbody><tr><th scope="row"><label for="rate-board">Płyta korpusowa (zł/m²)</label></th><td><input id="rate-board" name="board" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr><tr><th scope="row"><label for="rate-hdf">HDF (zł/m²)</label></th><td><input id="rate-hdf" name="hdf" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr><tr><th scope="row"><label for="rate-abs">Okleina ABS (zł/mb)</label></th><td><input id="rate-abs" name="abs" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr><tr><th scope="row"><label for="rate-labor">Usługa oklejania (zł/mb)</label></th><td><input id="rate-labor" name="labor" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
 <tr><th scope="row"><label for="rate-front">Materiał frontu (zł/m²)</label></th><td><input id="rate-front" name="front" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
 <tr><th scope="row"><label for="rate-feet">Nóżki (zł/szt.)</label></th><td><input id="rate-feet" name="feet" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
-<tr><th scope="row"><label for="rate-drawers">Szuflady (zł/szt.)</label></th><td><input id="rate-drawers" name="drawers" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
+<tr><th scope="row"><label for="rate-drawer-model">Szuflady</label></th><td>
+<select id="rate-drawer-model"><option value="drawers">Stawka ogólna</option></select>
+<div id="drawer-rate-fields">
+<label>Stawka netto (zł/szt.)<input name="drawers" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></label>
+</div>
+</td></tr>
 <tr><th scope="row"><label for="rate-handles">Uchwyty (zł/szt.)</label></th><td><input id="rate-handles" name="handles" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
 <tr><th scope="row"><label for="rate-sheet-cutting">Cięcie płyty (zł/arkusz)</label><small>Opłata za każdy arkusz użyty w rozkroju.</small></th><td><input id="rate-sheet-cutting" name="sheetCutting" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
 </tbody>
 </table>
+<label>Domyślny kolor szuflad
+<select id="rate-drawer-color"><option value="">Bez domyślnego koloru</option></select>
+</label>
 <label>Marża (%)
 <input id="rate-margin" name="margin" type="number" step="0.01" min="0" max="99.99" value="0" required aria-describedby="margin-help">
 </label>
@@ -681,7 +749,10 @@ byId('exit').addEventListener('click', () => {
 <label>Nóżki<input type="number" name="feet" min="0" max="999" value="0" step="1"></label>
 <label>Szuflady<input type="number" name="drawers" min="0" max="999" value="0" step="1"></label>
 <label>Uchwyty<input type="number" name="handles" min="0" max="999" value="0" step="1"></label>
-</div></fieldset>
+</div>
+<label>Model szuflad<select name="drawerModel"><option value="">Stawka ogólna</option></select></label>
+<label>Kolor szuflad<select name="drawerColor"><option value="">Kolor z cennika</option></select></label>
+</fieldset>
 <div class="actions"><button id="submit-cabinet">Dodaj do wyceny</button><button type="button" class="secondary" id="cancel" hidden>Anuluj</button></div>
 </form>
 </section>
