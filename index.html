@@ -128,6 +128,9 @@ button:not(:disabled):hover{filter:brightness(.88)}
 .project-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:12px;margin-bottom:12px}
 .project-fields input[type="checkbox"],.project-check input{width:auto;min-height:auto}
 label.project-check{display:flex;align-items:center;gap:8px;grid-column:1/-1}
+.editor-switch{margin-bottom:16px}
+.editor-switch [aria-pressed="true"]{background:var(--gold-dark);color:white}
+.price-card caption{text-align:left;font-weight:700;margin-bottom:8px}
 </style>
 <script>document.addEventListener("DOMContentLoaded", () => {
 'use strict';
@@ -190,6 +193,9 @@ const drawerModels = {
   drawerBlum84: 'Blum Tandembox H84',
 };
 const drawerColors = {white:'Biały', black:'Czarny', grey:'Szary', anthracite:'Antracyt'};
+const panelMaterials = {
+  panelLaminate:'Laminat', panelLacquer:'Lakier', panelAcrylic:'Akryl', panelVeneer:'Fornir',
+};
 const accessories = [["feet","Nóżki"],["drawers","Szuflady"],["handles","Uchwyty"]];
 // Cięcie rozliczamy według liczby użytych arkuszy dla całej wyceny.
 const sheetCuttingRate = {key:'sheetCutting', initial:40};
@@ -201,6 +207,7 @@ const priceEntries = [
 const pricingEntries = [
   ...priceEntries,
   ...Object.keys(drawerModels).map(key => ({key, initial:null})),
+  ...Object.keys(panelMaterials).map(key => ({key, initial:null})),
   {key:'margin', initial:0},
 ];
 const defaultRates = Object.fromEntries(pricingEntries.map(({key, initial}) => [key, initial]));
@@ -489,7 +496,7 @@ function drawCutSheet() {
 }
 
 function renderCutLayout(parts, excludedCabinets) {
-  byId('cut-view').hidden = !cabinets.length;
+  byId('cut-view').hidden = !parts.length && !excludedCabinets;
   const width = cutForm.elements.namedItem('width').valueAsNumber;
   const height = cutForm.elements.namedItem('height').valueAsNumber;
   const kerf = cutForm.elements.namedItem('kerf').valueAsNumber;
@@ -711,6 +718,15 @@ projectForm.addEventListener('submit', event => {
   byId('project-review').hidden = true;
 });
 
+function panelCost(panel) {
+  const rate = rates[panel.material];
+  const known = Number.isFinite(rate);
+  return {
+    cost: known ? Math.round(panel.width * panel.height * panel.quantity / 1e6 * Math.round(rate * 100)) : 0,
+    known, complete:known,
+  };
+}
+
 function render(message = 'Wycena zapisywana w tej przeglądarce.') {
   items.replaceChildren();
   byId('empty').hidden = cabinets.length > 0;
@@ -720,22 +736,26 @@ function render(message = 'Wycena zapisywana w tej przeglądarce.') {
   let excludedCabinets = 0;
 
   cabinets.forEach((cabinet, index) => {
+    const isPanel = cabinet.type === 'Formatka';
     const parts = cabinet.type === 'Dolna' && !cabinet.projectReview ? baseCabinetParts(cabinet) : null;
     if (parts) boardParts.push(...parts.filter(part => part.group === 'board'));
-    else excludedCabinets++;
-    const estimate = cabinetCost(cabinet, parts);
+    else if (!isPanel) excludedCabinets++;
+    const estimate = isPanel ? panelCost(cabinet) : cabinetCost(cabinet, parts);
     total += estimate.cost;
     priced ||= estimate.known;
     const row = document.createElement('li');
     const details = document.createElement('div');
     const title = document.createElement('strong');
     const description = document.createElement('p');
-    title.textContent = `${cabinet.projectLabel || 'Szafka ' + cabinet.type.toLowerCase()} · ${estimate.known ? formatPrice(estimate.cost) + " netto" : "koszt do ustalenia"}`;
-    description.textContent = `${cabinet.width ?? "?"} × ${cabinet.height ?? "?"} × ${cabinet.depth ?? "?"} mm · ${cabinet.quantity} szt.`;
+    const name = isPanel ? 'Formatka · ' + (panelMaterials[cabinet.material] ?? 'Materiał do ustalenia')
+      : cabinet.projectLabel || 'Szafka ' + cabinet.type.toLowerCase();
+    title.textContent = `${name} · ${estimate.known ? formatPrice(estimate.cost) + " netto" : "koszt do ustalenia"}`;
+    const dimensions = isPanel ? [cabinet.width, cabinet.height] : [cabinet.width, cabinet.height, cabinet.depth];
+    description.textContent = `${dimensions.map(value => value ?? '?').join(' × ')} mm · ${cabinet.quantity} szt.`;
     details.append(title, description);
     if (!estimate.complete) {
       const note = document.createElement('p');
-      note.textContent = cabinet.projectReview ? 'Konstrukcja do sprawdzenia. Pozycja pominięta w rozkroju i zamówieniu formatek.' : cabinet.type !== 'Dolna'
+      note.textContent = isPanel ? 'Uzupełnij stawkę materiału formatki w cenniku.' : cabinet.projectReview ? 'Konstrukcja do sprawdzenia. Pozycja pominięta w rozkroju i zamówieniu formatek.' : cabinet.type !== 'Dolna'
         ? 'Koszt materiałów tego typu szafki wymaga ustalenia konstrukcji.'
         : parts ? 'Koszt częściowy. Uzupełnij brakujące stawki w cenniku.' : 'Sprawdź wymiary korpusu.';
       details.append(note);
@@ -759,14 +779,14 @@ function render(message = 'Wycena zapisywana w tej przeglądarce.') {
       details.append(construction);
     }
     row.append(details, actions);
-    const accessoryPanel = renderAccessories(cabinet);
+    const accessoryPanel = isPanel ? null : renderAccessories(cabinet);
     if (accessoryPanel) row.append(accessoryPanel);
     if (cabinet.type === 'Dolna' && !cabinet.projectReview) row.append(renderParts(parts));
     items.append(row);
   });
 
   const cuttingNote = byId('sheet-cutting-note');
-  cuttingNote.hidden = cabinets.length === 0;
+  cuttingNote.hidden = !boardParts.length && !excludedCabinets;
   const cuttingRate = rates[sheetCuttingRate.key];
   const sheets = renderCutLayout(boardParts, excludedCabinets);
   const cuttingCost = sheets && cuttingRate !== null ? sheets * Math.round(cuttingRate * 100) : null;
@@ -796,9 +816,23 @@ function save(nextCabinets) {
   return true;
 }
 
+const panelForm = byId('panel-form');
+
+function setPanelMode(showPanel) {
+  panelForm.hidden = !showPanel;
+  form.hidden = showPanel;
+  byId('show-cabinet-form').setAttribute('aria-pressed', String(!showPanel));
+  byId('show-panel-form').setAttribute('aria-pressed', String(showPanel));
+  byId('editor-title').textContent = showPanel ? 'Dodaj formatkę meblową' : 'Dodaj szafkę';
+}
+
 function resetEditor() {
   editingIndex = null;
   form.reset();
+  panelForm.reset();
+  byId('panel-submit').textContent = 'Dodaj do wyceny';
+  byId('panel-cancel').hidden = true;
+  setPanelMode(false);
   byId('project-confirm-standard').hidden = true;
   byId('editor-title').textContent = 'Dodaj szafkę';
   byId('submit-cabinet').textContent = 'Dodaj do wyceny';
@@ -808,6 +842,18 @@ function resetEditor() {
 function edit(index) {
   editingIndex = index;
   const cabinet = cabinets[index];
+  if (cabinet.type === 'Formatka') {
+    setPanelMode(true);
+    for (const key of ['width','height','quantity','material']) {
+      panelForm.elements.namedItem(key).value = cabinet[key];
+    }
+    byId('editor-title').textContent = 'Edytuj formatkę';
+    byId('panel-submit').textContent = 'Zapisz zmiany';
+    byId('panel-cancel').hidden = false;
+    panelForm.elements.namedItem('width').focus();
+    return;
+  }
+  setPanelMode(false);
   byId('project-confirm-standard').hidden = !cabinet.projectReview || cabinet.type !== 'Dolna';
   for (const [name, value] of Object.entries(cabinet)) {
     if (name === 'accessories' || name === 'accessoryPrices' || name === 'price') continue;
@@ -831,9 +877,45 @@ function remove(index) {
   if (save(cabinets.filter((_, position) => position !== index))) {
     if (editingIndex === index) resetEditor();
     else if (editingIndex !== null && editingIndex > index) editingIndex -= 1;
-    byId('submit-cabinet').focus();
+    byId(panelForm.hidden ? 'submit-cabinet' : 'panel-submit').focus();
   }
 }
+
+byId('show-cabinet-form').addEventListener('click', () => {
+  if (form.hidden) resetEditor();
+});
+byId('show-panel-form').addEventListener('click', () => {
+  if (!panelForm.hidden) return;
+  resetEditor();
+  setPanelMode(true);
+  panelForm.elements.namedItem('width').focus();
+});
+byId('panel-cancel').addEventListener('click', () => {
+  resetEditor();
+  setPanelMode(true);
+  panelForm.elements.namedItem('width').focus();
+});
+
+panelForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const fields = panelForm.elements;
+  const panel = {
+    type:'Formatka',
+    width:fields.namedItem('width').valueAsNumber,
+    height:fields.namedItem('height').valueAsNumber,
+    quantity:fields.namedItem('quantity').valueAsNumber,
+    material:fields.namedItem('material').value,
+  };
+  if (!Object.hasOwn(panelMaterials, panel.material)) return;
+  const next = [...cabinets];
+  if (editingIndex === null) next.push(panel);
+  else next[editingIndex] = panel;
+  if (save(next)) {
+    resetEditor();
+    setPanelMode(true);
+    fields.namedItem('width').focus();
+  }
+});
 
 function readLocalRates() {
   try {
@@ -1373,7 +1455,7 @@ byId('load-cloud-quote').addEventListener('click', () => cloudAction(async () =>
 byId('save-cloud-quote').addEventListener('click', () => cloudAction(async () => {
   const nameInput = byId('cloud-quote-name');
   const name = nameInput.value.trim();
-  if (!name || !cabinets.length) return 'Wpisz nazwę i dodaj przynajmniej jedną szafkę.';
+  if (!name || !cabinets.length) return 'Wpisz nazwę i dodaj przynajmniej jedną pozycję.';
 
   const workspace = byId('quote-view');
   workspace.inert = true;
@@ -1408,7 +1490,7 @@ byId('update-cloud-quote').addEventListener('click', () => cloudAction(async () 
   const quote = quotes.find(item => item.id === quoteId);
   if (!quote || quote.owner_id !== cloudUser?.id) return 'Wczytaj własną wycenę, aby ją zaktualizować.';
   const name = byId('cloud-quote-name').value.trim();
-  if (!name || !cabinets.length) return 'Wpisz nazwę i dodaj przynajmniej jedną szafkę.';
+  if (!name || !cabinets.length) return 'Wpisz nazwę i dodaj przynajmniej jedną pozycję.';
   const {error} = await database.from('furniture_quotes')
     .update({name, cabinets}).eq('id', quote.id).select('id').single();
   if (error) throw error;
@@ -1565,6 +1647,16 @@ if (typeof savedTab.name === 'string' && savedTab.name) {
 <tr><th scope="row"><label for="rate-sheet-cutting">Cięcie płyty (zł/arkusz)</label><small>Opłata za każdy arkusz użyty w rozkroju.</small></th><td><input id="rate-sheet-cutting" name="sheetCutting" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
 </tbody>
 </table>
+<table>
+<caption>Formatki meblowe</caption>
+<thead><tr><th scope="col">Materiał</th><th scope="col">Stawka netto</th></tr></thead>
+<tbody>
+<tr><th scope="row"><label for="rate-panelLaminate">Laminat (zł/m²)</label></th><td><input id="rate-panelLaminate" name="panelLaminate" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
+<tr><th scope="row"><label for="rate-panelLacquer">Lakier (zł/m²)</label></th><td><input id="rate-panelLacquer" name="panelLacquer" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
+<tr><th scope="row"><label for="rate-panelAcrylic">Akryl (zł/m²)</label></th><td><input id="rate-panelAcrylic" name="panelAcrylic" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
+<tr><th scope="row"><label for="rate-panelVeneer">Fornir (zł/m²)</label></th><td><input id="rate-panelVeneer" name="panelVeneer" type="number" step="0.01" min="0" max="9999999" placeholder="Brak stawki"></td></tr>
+</tbody>
+</table>
 <label>Domyślny kolor szuflad
 <select id="rate-drawer-color"><option value="">Bez domyślnego koloru</option></select>
 </label>
@@ -1593,6 +1685,10 @@ if (typeof savedTab.name === 'string' && savedTab.name) {
 </form>
 </section>
 <section class="card">
+<div class="actions editor-switch" aria-label="Rodzaj pozycji">
+<button type="button" class="secondary" id="show-cabinet-form" aria-pressed="true" aria-controls="cabinet">Dodaj szafkę</button>
+<button type="button" class="secondary" id="show-panel-form" aria-pressed="false" aria-controls="panel-form">Dodaj formatkę meblową</button>
+</div>
 <h2 id="editor-title">Dodaj szafkę</h2>
 <form id="cabinet">
 <label>Typ szafki<select name="type"><option>Dolna</option><option>Wisząca</option><option>Słupek</option></select></label>
@@ -1616,10 +1712,23 @@ if (typeof savedTab.name === 'string' && savedTab.name) {
 <label class="project-check" id="project-confirm-standard" hidden><input type="checkbox" name="confirmStandard"> Potwierdzam standardowy korpus dolny</label>
 <div class="actions"><button id="submit-cabinet">Dodaj do wyceny</button><button type="button" class="secondary" id="cancel" hidden>Anuluj</button></div>
 </form>
+<form id="panel-form" hidden>
+<div class="fields">
+<label>Szerokość (mm)<input type="number" name="width" min="1" max="9999" step="1" required></label>
+<label>Wysokość (mm)<input type="number" name="height" min="1" max="9999" step="1" required></label>
+<label>Liczba sztuk<input type="number" name="quantity" min="1" max="999" step="1" value="1" required></label>
+</div>
+<label>Materiał<select name="material" required>
+<option value="">Wybierz materiał</option>
+<option value="panelLaminate">Laminat</option><option value="panelLacquer">Lakier</option>
+<option value="panelAcrylic">Akryl</option><option value="panelVeneer">Fornir</option>
+</select></label>
+<div class="actions"><button id="panel-submit">Dodaj do wyceny</button><button type="button" class="secondary" id="panel-cancel" hidden>Anuluj</button></div>
+</form>
 </section>
 <section class="card">
-<h2>Lista szafek</h2>
-<p id="empty">Dodaj pierwszą szafkę, aby rozpocząć wycenę.</p>
+<h2>Pozycje wyceny</h2>
+<p id="empty">Dodaj szafkę lub formatkę, aby rozpocząć wycenę.</p>
 <ul id="items"></ul>
 <div class="summary"><span id="sum-label">Suma kosztów netto</span><output id="total" aria-live="polite"></output></div>
 <p id="sheet-cutting-note" hidden></p>
