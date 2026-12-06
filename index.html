@@ -70,7 +70,10 @@ li button{font-size:.875rem;padding:5px 9px}
 .cloud-connection::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
 
 #calculator{display:grid;gap:24px}
-#workspace-title{margin:0 0 2px}
+#workspace-title{display:flex;align-items:center;gap:.32em;margin:0 0 2px}
+.cabinet-icon{position:relative;display:block;flex:none;width:.65em;height:.58em;margin-top:.05em;border:2px solid currentColor;border-radius:.06em;color:var(--gold-dark);background:linear-gradient(currentColor,currentColor) center/100% 2px no-repeat}
+.cabinet-icon::before{content:"";position:absolute;inset:auto -12% calc(100% + 1px);border-top:2px solid;border-radius:2px}
+.cabinet-icon::after{content:"";position:absolute;top:17%;left:33%;width:34%;height:2px;border-radius:2px;background:currentColor;box-shadow:0 .25em currentColor}
 #cloud-panel{display:grid;gap:16px}
 #cloud-panel form,#cloud-panel p,.cloud-feedback{margin:0}
 #cloud-login{grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:end}
@@ -1509,7 +1512,7 @@ if (typeof savedTab.name === 'string' && savedTab.name) {
 <form id="signin"><label>Imię<input name="name" autocomplete="given-name" placeholder="Wpisz imię" required maxlength="50"></label><button>Otwórz kalkulator</button></form></div>
 </section>
 <section id="calculator" hidden>
-<h1 id="workspace-title" tabindex="-1">Moduł kuchenny</h1>
+<h1 id="workspace-title" tabindex="-1"><span class="cabinet-icon" aria-hidden="true"></span>Moduł kuchenny</h1>
 <section id="cloud-panel" class="card">
 <h2>Wyceny w chmurze</h2>
 <form id="cloud-login">
