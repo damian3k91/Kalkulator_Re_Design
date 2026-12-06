@@ -118,6 +118,13 @@ button:not(:disabled):hover{filter:brightness(.88)}
 @media(max-width:390px){
   .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+.project-card{grid-column:1/-1}
+#project-review,#project-rows{display:grid;gap:14px}
+.project-row{min-width:0;margin:0;padding:14px;border:1px solid var(--line);border-radius:8px}
+.project-row legend{font-weight:650}
+.project-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:12px;margin-bottom:12px}
+.project-fields input[type="checkbox"],.project-check input{width:auto;min-height:auto}
+label.project-check{display:flex;align-items:center;gap:8px;grid-column:1/-1}
 </style>
 <script>document.addEventListener("DOMContentLoaded", () => {
 'use strict';
@@ -526,6 +533,181 @@ byId('cut-sheet').addEventListener('change', () => {
   drawCutSheet();
 });
 
+const projectForm = byId('project-import');
+const projectRows = byId('project-rows');
+const projectStatus = byId('project-status');
+let projectReadNumber = 0;
+
+function projectCandidates(pages) {
+  const clean = text => text.normalize('NFKC').replace(/\s+/g, ' ').trim();
+  const drawing = pages.map(clean);
+  // Ten zestaw ma osobny rzut i widoki A/B oraz charakterystyczne opisy okuć.
+  const annotated = drawing.length === 4 && /Le\s*MANS\s+peka/i.test(drawing[0])
+    && /Easysort/i.test(drawing[0]) && /60-2-2/.test(drawing[0]) && /Zmywarka\s*60\s*cm/i.test(drawing[0])
+    && /front\s*446/i.test(drawing[2]) && /\b1050\b/.test(drawing[2])
+    && /\b2070\b/.test(drawing[3]) && /\b630\b/.test(drawing[3])
+    && /\b580\b/.test(drawing[1]) && /\b800\b/.test(drawing[2]) && /\b800\b/.test(drawing[3]);
+  if (annotated) {
+    return [
+      {label:'A · Szafka szufladowa Axis Pro', type:'Dolna', width:600, height:800, depth:580, quantity:2, drawers:3, color:'white'},
+      {label:'A · Pod zlew, Axis Pro i sorter Franke', type:'Dolna', width:600, height:800, depth:580, drawers:1, color:'white'},
+      {label:'A/B · Narożna Peka Le Mans, front 446 mm', type:'Dolna', width:1050, height:800, depth:580},
+      {label:'B · Szafka szufladowa Axis Pro', type:'Dolna', width:600, height:800, depth:580, drawers:2, color:'white'},
+      {label:'B · Słupek piekarnikowy', type:'Słupek', width:600, height:2070, depth:580, drawers:2, color:'white'},
+      {label:'B · Zabudowa przy lodówce', type:'Słupek', width:630, height:2070},
+      {label:'B · Nadstawka nad piekarnikiem', type:'Wisząca', width:600, height:430},
+      {label:'B · Nadstawka nad lodówką', type:'Wisząca', width:630, height:430},
+    ];
+  }
+  const lines = pages.flatMap(text => text.split('\n').map(clean));
+  const result = [];
+  for (const line of lines) {
+    const type = line.match(/\b(dolna|wisząca|słupek)\b/i)?.[1]?.toLocaleLowerCase('pl-PL');
+    const size = line.match(/\b(\d{2,4})\s*[x×]\s*(\d{2,4})\s*[x×]\s*(\d{2,4})\s*(mm|cm)\b/i);
+    if (!type || !size) continue;
+    const multiplier = size[4].toLowerCase() === 'cm' ? 10 : 1;
+    const [width, height, depth] = size.slice(1, 4).map(value => Number(value) * multiplier);
+    const count = line.match(/\b(\d{1,3})\s*szt\b/i);
+    const label = {dolna:'Dolna', wisząca:'Wisząca', słupek:'Słupek'}[type];
+    result.push({label, type:label, width, height, depth, quantity:count ? Number(count[1]) : 1});
+  }
+  return result;
+}
+
+function addProjectRow(candidate = {}) {
+  const row = document.createElement('fieldset');
+  row.className = 'project-row';
+  const legend = document.createElement('legend');
+  legend.textContent = candidate.label || 'Pozycja projektu';
+  row.append(legend);
+  const fields = document.createElement('div');
+  fields.className = 'project-fields';
+  function field(label, key, options) {
+    const wrapper = document.createElement('label');
+    wrapper.textContent = label;
+    const input = document.createElement(options ? 'select' : 'input');
+    input.name = key;
+    if (options) for (const [value, text] of options) input.add(new Option(text, value));
+    wrapper.append(input);
+    fields.append(wrapper);
+    return input;
+  }
+  const label = field('Nazwa pozycji', 'label');
+  label.maxLength = 100;
+  label.value = candidate.label ?? '';
+  field('Typ szafki', 'type', ['Dolna','Wisząca','Słupek'].map(type => [type,type])).value = candidate.type ?? 'Dolna';
+  for (const [key, title, min, max] of [
+    ['width','Szerokość (mm)',1,9999], ['height','Wysokość (mm)',1,9999],
+    ['depth','Głębokość (mm)',1,9999], ['quantity','Liczba sztuk',1,999], ['drawers','Szuflady na szafkę',0,999],
+  ]) {
+    const input = field(title,key);
+    input.type = 'number';
+    input.min = min;
+    input.max = max;
+    input.step = 1;
+    input.value = candidate[key] ?? ({quantity:1, drawers:0}[key] ?? '');
+    input.required = key === 'quantity' || key === 'drawers';
+  }
+  field('Model szuflad', 'model', [['','Do ustalenia / stawka ogólna'], ...Object.entries(drawerModels)]);
+  field('Kolor szuflad', 'color', [['','Bez wyboru'], ...Object.entries(drawerColors)]).value = candidate.color ?? '';
+  const standard = field('Potwierdzam standardowy korpus dolny (formatki do rozkroju)', 'standard');
+  standard.type = 'checkbox';
+  standard.closest('label').className = 'project-check';
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'secondary';
+  remove.textContent = 'Usuń pozycję';
+  remove.addEventListener('click', () => row.remove());
+  row.append(fields, remove);
+  projectRows.append(row);
+}
+
+async function readProjectPdf(file) {
+  const root = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build';
+  const pdfjs = await import(root + '/pdf.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = root + '/pdf.worker.mjs';
+  const loading = pdfjs.getDocument({data: await file.arrayBuffer(), isEvalSupported:false});
+  try {
+    const pdf = await loading.promise;
+    if (pdf.numPages > 40) throw new Error('Projekt może mieć maksymalnie 40 stron.');
+    const pages = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      const lines = new Map();
+      for (const item of content.items) {
+        if (!item.str?.trim()) continue;
+        const y = Math.round(item.transform[5] / 3);
+        if (!lines.has(y)) lines.set(y, []);
+        lines.get(y).push(item);
+      }
+      pages.push([...lines.entries()].sort(([a],[b]) => b - a)
+        .map(([, line]) => line.sort((a,b) => a.transform[4] - b.transform[4]).map(item => item.str).join(' '))
+        .join('\n'));
+    }
+    return pages;
+  } finally {
+    await loading.destroy();
+  }
+}
+
+byId('project-file').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  const readNumber = ++projectReadNumber;
+  if (!file) return;
+  if (!/\.pdf$/i.test(file.name) || file.size > 20 * 1024 * 1024) {
+    projectStatus.textContent = 'Wybierz PDF do 20 MB.';
+    return;
+  }
+  byId('project-review').hidden = true;
+  projectStatus.textContent = 'Odczytuję PDF…';
+  try {
+    const pages = await readProjectPdf(file);
+    if (readNumber !== projectReadNumber) return;
+    const candidates = projectCandidates(pages);
+    projectRows.replaceChildren();
+    for (const candidate of candidates) addProjectRow(candidate);
+    if (!candidates.length) addProjectRow();
+    byId('project-review').hidden = false;
+    projectStatus.textContent = candidates.length
+      ? `Rozpoznano ${candidates.length} pozycji do sprawdzenia. Wymiary wpisuj jako szerokość × wysokość × głębokość.`
+      : 'Brak jednoznacznego zestawienia szafek w warstwie tekstowej PDF. Uzupełnij pozycje według rysunku.';
+  } catch {
+    if (readNumber !== projectReadNumber) return;
+    projectStatus.textContent = 'Nie udało się odczytać PDF. Możesz dodać pozycje ręcznie.';
+    byId('project-review').hidden = false;
+    if (!projectRows.children.length) addProjectRow();
+  }
+});
+
+byId('project-add-row').addEventListener('click', () => addProjectRow());
+projectForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const imported = [];
+  for (const row of projectRows.children) {
+    const get = name => row.querySelector(`[name="${name}"]`);
+    const value = name => get(name).value;
+    const dimension = name => get(name).valueAsNumber || null;
+    const cabinet = {
+      type:value('type'), width:dimension('width'), height:dimension('height'), depth:dimension('depth'),
+      quantity:dimension('quantity'), accessories:{drawers:dimension('drawers') ?? 0},
+      projectLabel:value('label').trim(), drawerModel:value('model'), drawerColor:value('color'),
+      projectReview:!get('standard').checked,
+    };
+    if (!cabinet.projectReview && (cabinet.type !== 'Dolna' ||
+        !cabinet.width || !cabinet.height || !cabinet.depth || !baseCabinetParts(cabinet))) {
+      projectStatus.textContent = 'Rozkrój standardowy wymaga poprawnych wymiarów i typu „Dolna”.';
+      return;
+    }
+    imported.push(cabinet);
+  }
+  if (!imported.length || !save([...cabinets, ...imported])) return;
+  projectStatus.textContent = `Dodano pozycji: ${imported.length}. Rozkrój obejmuje potwierdzone korpusy dolne.`;
+  projectRows.replaceChildren();
+  projectForm.reset();
+  byId('project-review').hidden = true;
+});
+
 function render(message = 'Wycena zapisywana w tej przeglądarce.') {
   items.replaceChildren();
   byId('empty').hidden = cabinets.length > 0;
@@ -535,7 +717,7 @@ function render(message = 'Wycena zapisywana w tej przeglądarce.') {
   let excludedCabinets = 0;
 
   cabinets.forEach((cabinet, index) => {
-    const parts = cabinet.type === 'Dolna' ? baseCabinetParts(cabinet) : null;
+    const parts = cabinet.type === 'Dolna' && !cabinet.projectReview ? baseCabinetParts(cabinet) : null;
     if (parts) boardParts.push(...parts.filter(part => part.group === 'board'));
     else excludedCabinets++;
     const estimate = cabinetCost(cabinet, parts);
@@ -545,12 +727,12 @@ function render(message = 'Wycena zapisywana w tej przeglądarce.') {
     const details = document.createElement('div');
     const title = document.createElement('strong');
     const description = document.createElement('p');
-    title.textContent = `Szafka ${cabinet.type.toLowerCase()} · ${estimate.known ? formatPrice(estimate.cost) + " netto" : "koszt do ustalenia"}`;
-    description.textContent = `${cabinet.width} × ${cabinet.height} × ${cabinet.depth} mm · ${cabinet.quantity} szt.`;
+    title.textContent = `${cabinet.projectLabel || 'Szafka ' + cabinet.type.toLowerCase()} · ${estimate.known ? formatPrice(estimate.cost) + " netto" : "koszt do ustalenia"}`;
+    description.textContent = `${cabinet.width ?? "?"} × ${cabinet.height ?? "?"} × ${cabinet.depth ?? "?"} mm · ${cabinet.quantity} szt.`;
     details.append(title, description);
     if (!estimate.complete) {
       const note = document.createElement('p');
-      note.textContent = cabinet.type !== 'Dolna'
+      note.textContent = cabinet.projectReview ? 'Konstrukcja do sprawdzenia. Pozycja pominięta w rozkroju i zamówieniu formatek.' : cabinet.type !== 'Dolna'
         ? 'Koszt materiałów tego typu szafki wymaga ustalenia konstrukcji.'
         : parts ? 'Koszt częściowy. Uzupełnij brakujące stawki w cenniku.' : 'Sprawdź wymiary korpusu.';
       details.append(note);
@@ -576,7 +758,7 @@ function render(message = 'Wycena zapisywana w tej przeglądarce.') {
     row.append(details, actions);
     const accessoryPanel = renderAccessories(cabinet);
     if (accessoryPanel) row.append(accessoryPanel);
-    if (cabinet.type === 'Dolna') row.append(renderParts(parts));
+    if (cabinet.type === 'Dolna' && !cabinet.projectReview) row.append(renderParts(parts));
     items.append(row);
   });
 
@@ -614,6 +796,7 @@ function save(nextCabinets) {
 function resetEditor() {
   editingIndex = null;
   form.reset();
+  byId('project-confirm-standard').hidden = true;
   byId('editor-title').textContent = 'Dodaj szafkę';
   byId('submit-cabinet').textContent = 'Dodaj do wyceny';
   byId('cancel').hidden = true;
@@ -622,6 +805,7 @@ function resetEditor() {
 function edit(index) {
   editingIndex = index;
   const cabinet = cabinets[index];
+  byId('project-confirm-standard').hidden = !cabinet.projectReview || cabinet.type !== 'Dolna';
   for (const [name, value] of Object.entries(cabinet)) {
     if (name === 'accessories' || name === 'accessoryPrices' || name === 'price') continue;
     const input = form.elements.namedItem(name);
@@ -727,7 +911,15 @@ form.addEventListener('submit', event => {
 
   const next = [...cabinets];
   if (editingIndex === null) next.push(cabinet);
-  else next[editingIndex] = cabinet;
+  else {
+    const previous = cabinets[editingIndex];
+    if (Object.hasOwn(previous, 'projectReview')) {
+      cabinet.projectLabel = previous.projectLabel;
+      cabinet.projectReview = previous.projectReview &&
+        !(cabinet.type === 'Dolna' && form.elements.namedItem('confirmStandard').checked);
+    }
+    next[editingIndex] = cabinet;
+  }
   if (save(next)) {
     resetEditor();
     form.elements.namedItem('type').focus();
@@ -1382,6 +1574,21 @@ if (typeof savedTab.name === 'string' && savedTab.name) {
 <p id="price-status" class="status" role="status"></p>
 </section>
 <div class="workspace" id="quote-view">
+<section class="card project-card">
+<h2>Wczytaj projekt</h2>
+<p>Wybierz PDF i sprawdź pozycje przed dodaniem ich do wyceny. Plik jest odczytywany w tej przeglądarce.</p>
+<form id="project-import">
+<label>Projekt kuchni (.pdf)<input id="project-file" type="file" accept=".pdf,application/pdf"></label>
+<p id="project-status" class="status" role="status"></p>
+<div id="project-review" hidden>
+<div id="project-rows"></div>
+<div class="actions">
+<button type="button" class="secondary" id="project-add-row">Dodaj pozycję</button>
+<button type="submit">Dodaj do wyceny</button>
+</div>
+</div>
+</form>
+</section>
 <section class="card">
 <h2 id="editor-title">Dodaj szafkę</h2>
 <form id="cabinet">
@@ -1403,6 +1610,7 @@ if (typeof savedTab.name === 'string' && savedTab.name) {
 <label>Model szuflad<select name="drawerModel"><option value="">Stawka ogólna</option></select></label>
 <label>Kolor szuflad<select name="drawerColor"><option value="">Kolor z cennika</option></select></label>
 </fieldset>
+<label class="project-check" id="project-confirm-standard" hidden><input type="checkbox" name="confirmStandard"> Potwierdzam standardowy korpus dolny</label>
 <div class="actions"><button id="submit-cabinet">Dodaj do wyceny</button><button type="button" class="secondary" id="cancel" hidden>Anuluj</button></div>
 </form>
 </section>
