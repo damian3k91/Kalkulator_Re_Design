@@ -63,6 +63,11 @@ li button{font-size:.875rem;padding:5px 9px}
 .cut-result select{max-width:180px}
 .cut-diagram{position:relative;width:min(100%,760px);overflow:hidden;background:#ece8dd;outline:1px solid var(--line);border-radius:4px}
 .cut-piece{position:absolute;display:grid;place-items:center;overflow:hidden;padding:0 2px;background:#d0aa61;border:1px solid #79571f;color:#2c251b;font-size:clamp(.45rem,1.3vw,.8rem);white-space:nowrap}
+.cloud-feedback{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;margin-top:12px}
+.cloud-feedback .status{margin:0;min-height:0}
+.cloud-connection{display:inline-flex;align-items:center;gap:7px;border-radius:20px;padding:3px 9px;background:#faeae7;color:#8f2922;font-size:.85rem;font-weight:650}
+.cloud-connection[data-connected="true"]{background:#e5f4e9;color:#21643a}
+.cloud-connection::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
 </style>
 <script>document.addEventListener("DOMContentLoaded", () => {
 'use strict';
@@ -804,6 +809,14 @@ let usingLegacyRates = false;
 let quotes = [];
 let quoteId = null;
 
+function setCloudConnection(connected) {
+  const indicator = byId('cloud-connection');
+  indicator.dataset.connected = String(connected);
+  indicator.textContent = connected ? 'Połączono' : 'Brak połączenia';
+}
+
+window.addEventListener('offline', () => setCloudConnection(false));
+
 async function cloudAction(action, status = byId('cloud-status')) {
   if (cloudBusy) return;
   cloudBusy = true;
@@ -816,6 +829,9 @@ async function cloudAction(action, status = byId('cloud-status')) {
   try {
     status.textContent = await action();
   } catch (error) {
+    if (error instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(error?.message ?? '')) {
+      setCloudConnection(false);
+    }
     const message = error.code === 'PGRST205'
       ? 'Brakuje tabel kalkulatora w Supabase. Uruchom migrację SQL.'
       : cloudUser && !personalRatesLoaded
@@ -859,9 +875,10 @@ async function refreshCloud() {
   byId('cloud-quote-name').value = currentQuote?.name ?? '';
   byId('cloud-actions').hidden = false;
   byId('cloud-retry').hidden = !usingLegacyRates;
+  setCloudConnection(true);
   return usingLegacyRates
     ? 'Wczytano dotychczasowy cennik. Cenniki osobiste czekają na migrację Supabase.'
-    : 'Połączono. Wczytano Twój cennik.';
+    : 'Wczytano Twój cennik.';
 }
 
 async function openDatabase() {
@@ -1001,6 +1018,7 @@ async function signOutOfCloud() {
   if (error) throw error;
 
   cloudUser = null;
+  setCloudConnection(false);
   personalRatesLoaded = false;
   usingLegacyRates = false;
   quoteId = null;
@@ -1090,7 +1108,10 @@ if (typeof savedTab.name === 'string' && savedTab.name) {
 </div>
 <button type="button" class="secondary" id="cloud-retry" hidden>Ponów wczytywanie danych</button>
 <button type="button" class="secondary" id="cloud-logout" hidden>Wyloguj</button>
-<p id="cloud-status" role="status"></p>
+<div class="cloud-feedback">
+<span id="cloud-connection" class="cloud-connection" data-connected="false" role="status">Brak połączenia</span>
+<p id="cloud-status" class="status" role="status"></p>
+</div>
 </section>
 
 <nav class="tabs actions" aria-label="Moduł kuchni">
