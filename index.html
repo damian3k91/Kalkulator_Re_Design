@@ -728,14 +728,15 @@ function fillPriceForm(values) {
 
 function updatePriceMode() {
   const button = byId('save-prices');
-  const canEditShared = cloudUser?.app_metadata?.calculator_price_admin === true;
+  const canEditShared = sharedRatesLoaded && cloudUser?.app_metadata?.calculator_price_admin === true;
   button.textContent = cloudUser ? 'Zapisz w Supabase' : 'Zapisz cennik lokalnie';
   button.disabled = cloudBusy || (Boolean(cloudUser) && !canEditShared);
   byId('import-local-prices').hidden = !canEditShared;
   byId('import-local-prices').disabled = cloudBusy;
   byId('price-mode').textContent = cloudUser
-    ? canEditShared ? 'Cennik wspólny dla zalogowanych użytkowników. Kwoty netto.'
-      : 'Cennik wspólny. Do zapisu zmian potrzebujesz uprawnienia administratora cennika.'
+    ? !sharedRatesLoaded ? 'Czekam na cennik z Supabase. Zapis będzie dostępny po wczytaniu stawek.'
+      : canEditShared ? 'Cennik wczytany z Supabase. Te stawki obowiązują dla wszystkich wycen.'
+      : 'Cennik wczytany z Supabase. Do zapisu zmian potrzebujesz uprawnienia administratora cennika.'
     : 'Cennik lokalny. Zaloguj się do Supabase, aby wczytać wspólny cennik.';
 }
 
@@ -798,6 +799,7 @@ const cloud = byId('cloud-panel');
 let database;
 let cloudUser;
 let cloudBusy = false;
+let sharedRatesLoaded = false;
 let quotes = [];
 let quoteId = null;
 
@@ -815,7 +817,9 @@ async function cloudAction(action, status = byId('cloud-status')) {
   } catch (error) {
     const message = error.code === 'PGRST205'
       ? 'Brakuje tabel kalkulatora w Supabase. Uruchom migrację SQL.'
-      : 'Operacja w Supabase nie powiodła się. Sprawdź konto, uprawnienia lub połączenie.';
+      : cloudUser && !sharedRatesLoaded
+        ? 'Nie udało się wczytać cennika z bazy. Użyj przycisku „Ponów wczytywanie danych”.'
+        : 'Operacja w Supabase nie powiodła się. Sprawdź konto, uprawnienia lub połączenie.';
     status.textContent = message;
   } finally {
     controls.forEach((control, index) => control.disabled = disabled[index]);
@@ -827,12 +831,16 @@ async function cloudAction(action, status = byId('cloud-status')) {
 }
 
 async function refreshCloud() {
-  const [saved, priceList] = await Promise.all([
-    database.from('furniture_quotes').select('id, name, owner_id, created_at').order('created_at', {ascending: false}),
-    database.from('furniture_price_list').select('rates').eq('id', true).single(),
-  ]);
-  if (saved.error) throw saved.error;
+  const priceList = await database.from('furniture_price_list').select('rates').eq('id', true).single();
   if (priceList.error) throw priceList.error;
+  rates = {...defaultRates, ...priceList.data.rates};
+  sharedRatesLoaded = true;
+  render();
+  if (!byId('price-view').hidden) setPricingView(true);
+
+  const saved = await database.from('furniture_quotes')
+    .select('id, name, owner_id, created_at').order('created_at', {ascending: false});
+  if (saved.error) throw saved.error;
   quotes = saved.data;
   const select = byId('saved-quotes');
   select.replaceChildren(new Option('Wybierz zapisaną wycenę', ''));
@@ -840,9 +848,9 @@ async function refreshCloud() {
   const currentQuote = quotes.find(quote => quote.id === quoteId);
   select.value = currentQuote?.id ?? '';
   byId('cloud-quote-name').value = currentQuote?.name ?? '';
-  rates = {...defaultRates, ...priceList.data.rates};
-  render();
-  if (!byId('price-view').hidden) setPricingView(true);
+  byId('cloud-actions').hidden = false;
+  byId('cloud-retry').hidden = true;
+  return 'Połączono. Wczytano wspólny cennik.';
 }
 
 async function openDatabase() {
@@ -861,12 +869,15 @@ async function openDatabase() {
 
 async function showCloudSession(user) {
   cloudUser = user;
+  sharedRatesLoaded = false;
   byId('cloud-logout').hidden = false;
-  await refreshCloud();
   byId('cloud-login').hidden = true;
-  byId('cloud-actions').hidden = false;
-  return 'Połączono. Wczytano wspólny cennik.';
+  byId('cloud-actions').hidden = true;
+  byId('cloud-retry').hidden = false;
+  return refreshCloud();
 }
+
+byId('cloud-retry').addEventListener('click', () => cloudAction(refreshCloud));
 
 byId('cloud-login').addEventListener('submit', event => {
   event.preventDefault();
@@ -978,6 +989,7 @@ async function signOutOfCloud() {
   if (error) throw error;
 
   cloudUser = null;
+  sharedRatesLoaded = false;
   quoteId = null;
   updateTabState({quoteId:null, quoteUser:null});
   quotes = [];
@@ -986,6 +998,7 @@ async function signOutOfCloud() {
   byId('cloud-login').hidden = false;
   byId('cloud-actions').hidden = true;
   byId('cloud-logout').hidden = true;
+  byId('cloud-retry').hidden = true;
   byId('cloud-quote-name').value = '';
   rates = readLocalRates();
   if (!byId('price-view').hidden) setPricingView(true);
@@ -1062,6 +1075,7 @@ if (typeof savedTab.name === 'string' && savedTab.name) {
 <button type="button" id="update-cloud-quote">Aktualizuj wczytaną</button>
 </div>
 </div>
+<button type="button" class="secondary" id="cloud-retry" hidden>Ponów wczytywanie danych</button>
 <button type="button" class="secondary" id="cloud-logout" hidden>Wyloguj</button>
 <p id="cloud-status" role="status"></p>
 </section>
