@@ -68,6 +68,26 @@ li button{font-size:.875rem;padding:5px 9px}
 'use strict';
 
 const byId = id => document.getElementById(id);
+const tabStateKey = 're-design:workspace-tab:v1';
+const authStorageKey = 're-design:supabase-session:v1';
+
+function readTabState() {
+  try {
+    return JSON.parse(sessionStorage.getItem(tabStateKey) ?? '{}') ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function updateTabState(changes) {
+  try {
+    if (changes) sessionStorage.setItem(tabStateKey, JSON.stringify({...readTabState(), ...changes}));
+    else sessionStorage.removeItem(tabStateKey);
+  } catch {
+    // Kalkulator nadal działa, jeśli przeglądarka blokuje pamięć sesji.
+  }
+}
+
 const signin = byId('signin');
 const form = byId('cabinet');
 const items = byId('items');
@@ -441,8 +461,15 @@ cutForm.addEventListener('submit', event => {
   event.preventDefault();
   render();
 });
-cutForm.addEventListener('change', () => render());
-byId('cut-sheet').addEventListener('change', drawCutSheet);
+cutForm.addEventListener('change', () => {
+  const values = Object.fromEntries(new FormData(cutForm));
+  updateTabState({cut: values});
+  render();
+});
+byId('cut-sheet').addEventListener('change', () => {
+  updateTabState({sheet: byId('cut-sheet').value});
+  drawCutSheet();
+});
 
 function render(message = 'Wycena zapisywana w tej przeglądarce.') {
   items.replaceChildren();
@@ -582,8 +609,22 @@ signin.addEventListener('submit', event => {
     field.reportValidity();
     return;
   }
-  setPricingView(false);
+  updateTabState({name, prices:false});
+  openLocalProfile(name);
+});
+
+function openLocalProfile(name, state = {}) {
+  const field = signin.elements.namedItem('name');
+  field.value = name;
+  cutForm.reset();
+  if (state.cut) {
+    for (const key of ['width', 'height', 'kerf']) {
+      if (typeof state.cut[key] === 'string') cutForm.elements.namedItem(key).value = state.cut[key];
+    }
+    cutForm.elements.namedItem('rotate').checked = state.cut.rotate === 'on';
+  }
   rates = readLocalRates();
+  setPricingView(state.prices === true);
   storageKey = storagePrefix + name.toLocaleLowerCase('pl-PL');
   let message;
   try {
@@ -601,7 +642,12 @@ signin.addEventListener('submit', event => {
   byId('exit').hidden = false;
   byId('workspace-title').focus();
   render(message);
-});
+  const sheet = byId('cut-sheet');
+  if (typeof state.sheet === 'string' && [...sheet.options].some(option => option.value === state.sheet)) {
+    sheet.value = state.sheet;
+    drawCutSheet();
+  }
+}
 
 signin.elements.namedItem('name').addEventListener('input', event => event.target.setCustomValidity(''));
 
@@ -687,8 +733,14 @@ function setPricingView(show) {
   }
 }
 
-byId('show-quote').addEventListener('click', () => setPricingView(false));
-byId('show-prices').addEventListener('click', () => setPricingView(true));
+byId('show-quote').addEventListener('click', () => {
+  updateTabState({prices:false});
+  setPricingView(false);
+});
+byId('show-prices').addEventListener('click', () => {
+  updateTabState({prices:true});
+  setPricingView(true);
+});
 priceForm.addEventListener('submit', event => {
   event.preventDefault();
   const next = readPriceForm();
@@ -704,6 +756,7 @@ priceForm.addEventListener('submit', event => {
 });
 
 function leaveLocalProfile() {
+  updateTabState(null);
   resetEditor();
   byId('calculator').hidden = true;
   byId('exit').hidden = true;
@@ -751,32 +804,50 @@ async function refreshCloud() {
   const select = byId('saved-quotes');
   select.replaceChildren(new Option('Wybierz zapisaną wycenę', ''));
   for (const quote of quotes) select.add(new Option(quote.name, quote.id));
-  select.value = quoteId ?? '';
+  const currentQuote = quotes.find(quote => quote.id === quoteId);
+  select.value = currentQuote?.id ?? '';
+  byId('cloud-quote-name').value = currentQuote?.name ?? '';
   rates = {...defaultRates, ...priceList.data.rates};
   render();
   if (!byId('price-view').hidden) setPricingView(true);
+}
+
+async function openDatabase() {
+  if (database) return;
+  const {createClient} = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm');
+  let storage;
+  try {
+    storage = sessionStorage;
+    storage.getItem(authStorageKey);
+  } catch {
+    storage = undefined;
+  }
+  database = createClient('https://shaiyrzgvcfbzevqnexe.supabase.co',
+    'sb_publishable_YOtPqpcHSbVRRagG5OwSzQ_mXo4mX7f', {auth: {persistSession: Boolean(storage), storage, storageKey: authStorageKey}});
+}
+
+async function showCloudSession(user) {
+  cloudUser = user;
+  byId('cloud-logout').hidden = false;
+  await refreshCloud();
+  byId('cloud-login').hidden = true;
+  byId('cloud-actions').hidden = false;
+  return 'Połączono. Wczytano wspólny cennik.';
 }
 
 byId('cloud-login').addEventListener('submit', event => {
   event.preventDefault();
   const fields = new FormData(event.currentTarget);
   cloudAction(async () => {
-    if (!database) {
-      const {createClient} = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm');
-      database = createClient('https://shaiyrzgvcfbzevqnexe.supabase.co',
-        'sb_publishable_YOtPqpcHSbVRRagG5OwSzQ_mXo4mX7f', {auth: {persistSession: false}});
-    }
+    await openDatabase();
     const {data, error} = await database.auth.signInWithPassword({
       email: fields.get('email'), password: fields.get('password'),
     });
     byId('cloud-login').elements.namedItem('password').value = '';
     if (error) throw error;
-    cloudUser = data.user;
-    byId('cloud-logout').hidden = false;
-    await refreshCloud();
-    byId('cloud-login').hidden = true;
-    byId('cloud-actions').hidden = false;
-    return 'Połączono. Wczytano wspólny cennik.';
+    const context = readTabState();
+    quoteId = context.quoteUser === data.user.id ? context.quoteId ?? null : null;
+    return showCloudSession(data.user);
   });
 });
 
@@ -792,6 +863,7 @@ byId('load-cloud-quote').addEventListener('click', () => cloudAction(async () =>
   if (!save(data.cabinets)) return 'Nie udało się zapisać lokalnego szkicu.';
   resetEditor();
   quoteId = id;
+  updateTabState({quoteId, quoteUser:cloudUser.id});
   byId('cloud-quote-name').value = data.name;
   return 'Wczytano wycenę.';
 }));
@@ -805,6 +877,7 @@ byId('save-cloud-quote').addEventListener('click', () => cloudAction(async () =>
   quotes.unshift(data);
   byId('saved-quotes').add(new Option(data.name, data.id), 1);
   quoteId = data.id;
+  updateTabState({quoteId, quoteUser:cloudUser.id});
   byId('saved-quotes').value = quoteId;
   return 'Zapisano nową wycenę w bazie.';
 }));
@@ -839,6 +912,7 @@ async function signOutOfCloud() {
 
   cloudUser = null;
   quoteId = null;
+  updateTabState({quoteId:null, quoteUser:null});
   quotes = [];
   byId('saved-quotes').replaceChildren();
   byId('cloud-login').reset();
@@ -867,6 +941,28 @@ byId('exit').addEventListener('click', () => {
     return '';
   });
 });
+
+const savedTab = readTabState();
+if (typeof savedTab.name === 'string' && savedTab.name) {
+  openLocalProfile(savedTab.name, savedTab);
+  let hasSavedSession = false;
+  try {
+    hasSavedSession = Boolean(sessionStorage.getItem(authStorageKey));
+  } catch {
+    // Brak zapisanej sesji w tej karcie.
+  }
+  if (hasSavedSession) {
+    cloudAction(async () => {
+      await openDatabase();
+      const {data, error} = await database.auth.getSession();
+      if (error) throw error;
+      if (!data.session) return 'Zaloguj się ponownie do bazy.';
+      const user = data.session.user;
+      quoteId = savedTab.quoteUser === user.id ? savedTab.quoteId ?? null : null;
+      return showCloudSession(user);
+    });
+  }
+}
 
 });</script>
 </head>
